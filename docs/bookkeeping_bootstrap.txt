@@ -1,0 +1,153 @@
+BOOKKEEPING APP — BOOTSTRAP SUMMARY FOR NEW CHAT SESSION
+=========================================================
+
+This file summarises the current architecture, decisions, and stable behaviours
+of your Farm Accounts / Bookkeeping PDF‑to‑ODS automation system.
+
+You can paste this entire document into a new ChatGPT session to restore full context.
+
+------------------------------------------------------------
+1. SYSTEM OVERVIEW
+------------------------------------------------------------
+
+You have built a Python application that:
+
+• Reads a YAML config file (bookkeepingColumns.yaml)
+• Loads PDF bank statements (Bank of Ireland format for now)
+• Parses transactions from each page
+• Determines inflow/outflow
+• Normalises raw text into clean forms
+• Maps raw → meaning → spreadsheet column (using two CSV files)
+• Loads all transactions into a TransactionManager
+• Writes two ODS spreadsheets:
+    – Outgoings (monthly tabs, totals)
+    – Incomings (single tab, totals)
+
+This is the **stable working version** you use for year‑end accounts.
+
+------------------------------------------------------------
+2. MAJOR COMPONENTS
+------------------------------------------------------------
+
+CONFIG FILE (YAML)
+------------------
+Holds:
+• paths:
+    pdfs: [...]
+    map_raw_to_meaning.csv
+    map_meaning_to_column.csv
+    output_dir
+• spreadsheet headers (future)
+
+Two CSV mapping files:
+----------------------
+• map_raw_to_meaning.csv
+• map_meaning_to_column.csv
+
+PARSER
+------
+• Loads config
+• Iterates PDFs
+• Stops when appendix pages detected (“Deposit Guarantee Scheme”, “Additional Info”)
+• For each valid page:
+    – Creates StatementPage
+    – Extracts body text
+    – Sends trimmed text to PageTransactions
+    – Adds Transaction objects to TransactionManager
+
+STATEMENTPAGE
+-------------
+• Detects header/footer to isolate transaction body lines
+• Hands lines to PageTransactions
+• Cleans transactions before returning them
+
+PAGETRANSACTIONS
+----------------
+Responsibilities:
+• Identify date → inherit previous if missing
+• Extract payment amount(s)
+• Remove trailing balance value
+• Extract description
+• Apply first‑pass normalisation (POS/POSC, ATM patterns)
+• Determine inflow vs outflow (no negatives stored)
+• Call TransactionMapper to enrich:
+    – meaning
+    – mapped_to_column
+    – normalizedDesc
+• Create Transaction objects
+• Store raw_transaction for reference
+
+TRANSACTIONMAPPER
+-----------------
+• Performs second‑stage normalisation
+• Uses two CSV files:
+    raw_to_meaning.csv
+    meaning_to_column.csv
+• Returns:
+    meaning, mapped_column
+
+TRANSACTION
+-----------
+Stores:
+• raw_transaction
+• date components (year/month/day)
+• description (meaning)
+• normalizedDesc
+• mapped_to_column
+• amount
+• inflow/outflow classification
+
+TRANSACTIONMANAGER
+------------------
+• Stores all Transaction objects
+• get_transactions_for_year()
+• get_transactions_for_month()
+• inflow/outflow filters
+• monthly summaries
+• chronological sorting
+
+ODSWITER
+--------
+Outgoings:
+• 12 tabs (Jan–Dec)
+• Each tab has totals row at bottom
+• Values written without negative signs
+• Uses mapped_to_column to position amounts
+
+Incomings:
+• One tab
+• Totals row
+
+------------------------------------------------------------
+3. MOST RECENT FIXES COMPLETED
+------------------------------------------------------------
+
+✓ Outgoings written as positive values  
+✓ Monthly tabs implemented  
+✓ Totals row calculated for each monthly table  
+✓ Normalisation refactored (POS/POSC, ATMD, REVCOM etc.)  
+✓ Mapping precedence fixed  
+✓ Stopped duplicates in normalisation pipeline  
+✓ CR/DR no longer misinterpreted  
+✓ Incoming/outgoing misclassification fixed  
+✓ Raw transaction stored on Transaction  
+✓ Parser now correctly stops after real last transaction page  
+✓ Cleaned StatementPage logic  
+
+------------------------------------------------------------
+4. TO‑DO LIST (REMAINING)
+------------------------------------------------------------
+
+1. Refactor out StatementPage (future)
+2. Allow spreadsheet headers to come from YAML (low priority)
+3. Enhance ODSWriter for incomings totals across all columns
+4. Generalise parser for banks other than BOI
+5. Store all transactions in SQLite (NEXT TASK)
+6. Add full unit test suite
+7. Generate README + documentation (done)
+8. Fix remaining rare transaction classification cases (mostly solved)
+9. Expand normalisation rules (done)
+10. Remove redundant normalisation duplication (done)
+
+------------------------------------------------------------
+Paste this into your new ChatGPT session to restore full context.

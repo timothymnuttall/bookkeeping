@@ -1,0 +1,113 @@
+BOOKKEEPING SYSTEM — SQLITE INTEGRATION REQUIREMENTS
+====================================================
+
+1. PURPOSE
+----------
+SQLite becomes the primary persistent storage for all bookkeeping data.
+PDF parsing becomes an ingestion mechanism, not the long-term source of truth.
+
+The system must allow:
+- Initial ingestion from PDFs
+- Re-ingestion at any time
+- Regeneration of spreadsheets from the database without PDFs
+
+----------------------------------------------------
+2. CORE FUNCTIONAL REQUIREMENTS
+----------------------------------------------------
+
+2.1 Ingestion Pipeline
+----------------------
+Pipeline:
+    PDFs → Parser → StatementPage → PageTransactions → Transaction objects → SQLite
+
+Requirements:
+- Insert single transactions and bulk inserts
+- Store PDF filename
+- Enforce strict uniqueness
+- Support re-ingestion
+
+2.2 Regeneration Without PDFs
+------------------------------
+Command-line option:
+    --regen-from-db
+Produces:
+- Full Outgoings ODS (12 tabs + totals)
+- Full Incomings ODS
+using only SQLite.
+
+2.3 Querying Requirements
+--------------------------
+SQLiteManager must expose:
+- get_transactions_for_year(year)
+- get_transactions_for_month(year, month)
+- get_incomings(...)
+- get_outgoings(...)
+- get_totals_by_column(year, month)
+- get_unique_meanings()
+- Optional text search
+
+2.4 Data Integrity
+------------------
+Strict composite uniqueness:
+    (date, amount, normalizedDesc, pdf_filename)
+
+Fields to store:
+- id
+- date, year, month, day
+- meaning
+- mapped_to_column
+- normalizedDesc
+- amount
+- inflow
+- raw_transaction
+- pdf_filename
+- ingestion_timestamp
+
+----------------------------------------------------
+3. INTEGRATION REQUIREMENTS
+----------------------------------------------------
+
+3.1 TransactionManager
+----------------------
+- Initially a thin wrapper over SQLite.
+- Eventually deprecated.
+
+3.2 ODSWriter Integration
+-------------------------
+Support two modes:
+A. Current (PDF → TransactionManager)
+B. New (SQLite → ODSWriter)
+
+----------------------------------------------------
+4. NON-FUNCTIONAL REQUIREMENTS
+----------------------------------------------------
+
+4.1 Performance
+---------------
+- Use bulk insert transactions
+- Index on (year, month, mapped_to_column)
+
+4.2 Robustness
+--------------
+- WAL mode
+- Safe against partial ingestion failures
+
+4.3 Configurable DB Path
+------------------------
+Add to YAML:
+    database_path: /path/to/bookkeeping.sqlite3
+
+----------------------------------------------------
+5. FUTURE WORK
+----------------------------------------------------
+
+Schema versioning:
+- Add metadata table with schema_version = 1
+- Implement migrations later
+
+----------------------------------------------------
+6. ADDITIONAL REQUIREMENTS
+----------------------------------------------------
+
+Store PDF filename:
+    pdf_filename TEXT NOT NULL

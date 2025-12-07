@@ -181,3 +181,6 @@ class PageTransactions:
     # ----------------------------------------------------------------------
     def getTransactions(self) -> List[Transaction]:
         return self._transactions
+
+
+
