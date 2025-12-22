@@ -128,7 +128,7 @@ class SQLiteWriter:
                         type,
                         raw_description,
                         ingestion_timestamp
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     params,
                 )
