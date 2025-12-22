@@ -36,6 +36,7 @@ class Parser:
         self.map_raw_to_meaning: Path | None = None
         self.map_meaning_to_column: Path | None = None
         self.output_dir:str = "./output"
+        self.db_path:str = "./bookkeeping/database/bookkeeping.sqlite3"
         self._load_config()
 
     # ------------------------------------------------------------------
@@ -52,18 +53,23 @@ class Parser:
         self.map_raw_to_meaning = Path(paths.get("map_raw_to_meaning", "")) if paths.get("map_raw_to_meaning") else None
         self.map_meaning_to_column = Path(paths.get("map_meaning_to_column", "")) if paths.get("map_meaning_to_column") else None
         self.output_dir=Path(paths.get("output_dir", "./output")) if paths.get("output_dir") else None
-
+        self.db_path=Path(paths.get("database_path", "")) if paths.get("database_path") else None
+        
         if self.debug:
             print(f"📘 Loaded config from {self.config_path}")
             print(f"   PDFs: {len(self.pdf_paths)} files")
             print(f"   Raw→Meaning map: {self.map_raw_to_meaning}")
             print(f"   Meaning→Column map: {self.map_meaning_to_column}")
             print(f"   Output dir: {self.output_dir}")
+            print(f"   DB path: {self.db_path}")
 
     # ------------------------------------------------------------------
     def get_output_path(self) -> str:
         return self.output_dir
     # ------------------------------------------------------------------
+
+    def get_db_path(self) -> str:
+        return self.db_path
     # ------------------------------------------------------------------
     # ------------------------------------------------------------------
 
