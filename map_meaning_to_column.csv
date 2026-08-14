@@ -1,0 +1,32 @@
+meaning,column,type,priority,case_sensitive
+insurance,drawings,substring,100,false
+agri loan,bank int,substring,100,false
+jeep repairs,motor,substring,100,false
+personal,drawings,substring,100,false
+horse equipment,creditors,substring,100,false
+horse books,creditors,substring,100,false
+horse feed,creditors,substring,100,false
+salary,sundry,substring,100,false
+train trave,drawings,substring,100,false
+bank fee,bank int,substring,100,false
+jeep test,motor,substring,100,false
+accountant,creditors,substring,100,false
+vet,creditors,substring,100,false
+horse website,creditors,substring,100,false
+training fees,drawings,substring,100,false
+tbd,sundry,substring,100,false
+travel,personal,substring,100,false
+farrier,creditors,substring,100,false
+shed clearance,creditors,substring,100,false
+solicitor,sundry,substring,100,false
+bank fees,bank int,substring,100,false
+goffs fees,creditors,substring,100,false
+cash,drawings,substring,100,false
+horse equipment,creditors,substring,100,false
+office materials,creditors,substring,100,false
+road toll,motor,substring,100,false
+diesel,motor,substring,100,false
+road tax,motor,substring,100,false
+internet,internet,substring,100,false
+hardware,creditors,substring,100,false
+horse website,creditors,substring,100,false

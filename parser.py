@@ -12,10 +12,16 @@ from pathlib import Path
 from typing import List
 import traceback
 
-from bookkeeping.statement_page import StatementPage
-from bookkeeping.transaction_manager import TransactionManager
-from bookkeeping.transaction import Transaction
-from bookkeeping.transaction_mapper import TransactionMapper
+try:
+    from .statement_page import StatementPage
+    from .transaction_manager import TransactionManager
+    from .transaction import Transaction
+    from .transaction_mapper import TransactionMapper
+except (ImportError, ModuleNotFoundError):
+    from statement_page import StatementPage
+    from transaction_manager import TransactionManager
+    from transaction import Transaction
+    from transaction_mapper import TransactionMapper
 
 
 class Parser:
@@ -35,8 +41,8 @@ class Parser:
         self.pdf_paths: List[Path] = []
         self.map_raw_to_meaning: Path | None = None
         self.map_meaning_to_column: Path | None = None
-        self.output_dir:str = "./output"
-        self.db_path:str = "./bookkeeping/database/bookkeeping.sqlite3"
+        self.output_dir: Path | None = Path("./output")
+        self.db_path: Path | None = Path("./bookkeeping/database/bookkeeping.sqlite3")
         self._load_config()
 
     # ------------------------------------------------------------------
@@ -64,11 +70,11 @@ class Parser:
             print(f"   DB path: {self.db_path}")
 
     # ------------------------------------------------------------------
-    def get_output_path(self) -> str:
+    def get_output_path(self) -> Path | None:
         return self.output_dir
     # ------------------------------------------------------------------
 
-    def get_db_path(self) -> str:
+    def get_db_path(self) -> Path | None:
         return self.db_path
     # ------------------------------------------------------------------
     # ------------------------------------------------------------------
@@ -115,7 +121,13 @@ class Parser:
 
                         # Normal transaction page handling
                         try:
-                            stmt_page = StatementPage(page_number=i, page=page, mapper=acct_mapper, debug=self.debug)
+                            stmt_page = StatementPage(
+                                page_number=i,
+                                page=page,
+                                mapper=acct_mapper,
+                                debug=self.debug,
+                                source_document=str(pdf_path.name),
+                            )
                         except Exception as e:
                             print(f"Exception creating StatementPage on page {i}: {e!r}")
                             traceback.print_exc()

@@ -1,0 +1,112 @@
+# Flow diagrams
+
+Runtime paths through `main.py` (2026-08). Always run from the **`accounts/`**
+root so YAML-relative paths resolve.
+
+## Default path — PDF → SQLite → ODS
+
+```mermaid
+flowchart TD
+    A[CLI: main.py --config --year] --> B[Parser loads YAML]
+    B --> C[Open each PDF with pdfplumber]
+    C --> D[StatementPage per page]
+    D --> E[PageTransactions extract lines]
+    E --> F[TransactionMapper classify]
+    F --> G[TransactionManager in memory]
+    G --> H{--skip-rules-sync?}
+    H -->|no| I[RulesCsvSync: CSVs → SQLite masters]
+    H -->|yes| J[SQLiteWriter.write_year]
+    I --> J
+    J --> K[SQLiteWriter.load_year_as_manager]
+    K --> L[ODSWriter.write_year]
+    L --> M[Outgoings + Incomings ODS in year/output]
+    K --> N{--review-report?}
+    N -->|yes| O[review_items_YEAR.csv]
+```
+
+SQLite is the **source of truth** for ODS on this path. Re-parse overwrites /
+upserts the year via stable content-addressed UUIDs (no duplicate rows on re-run).
+
+## Regen reports from DB only
+
+```mermaid
+flowchart LR
+    A[CLI: --regen-from-db] --> B[Require database_path]
+    B --> C[Optional RulesCsvSync]
+    C --> D[load_year_as_manager]
+    D --> E[ODSWriter.write_year]
+```
+
+No PDF parse. Use after classification tweaks or when only reports need refresh.
+
+## Post draft cash journals
+
+```mermaid
+flowchart TD
+    A[CLI: --post-journals] --> B[Load year transactions from SQLite]
+    B --> C{--locked-only?}
+    C -->|yes| D[Filter review_status = LOCKED]
+    C -->|no| E[Allow AUTO_CLASSIFIED / others as DRAFT]
+    D --> F[JournalPoster.build_entries]
+    E --> F
+    F --> G[BookkeepingToLedgerMapper → DR/CR pair]
+    G --> H[JournalEntry + JournalLines balanced]
+    H --> I[Persist journal_entries / journal_lines]
+    I --> J[opening_balances still empty]
+```
+
+This does **not** produce a file-ready trial balance. Openings wait for the
+2024 pack.
+
+## Rules sync only
+
+```mermaid
+flowchart LR
+    A[CLI: --sync-rules] --> B[Read description_rules.csv]
+    B --> C[Read classification_rules.csv]
+    C --> D[counterparties / categories / types / ledger codes]
+    D --> E[description_mapping_rules]
+```
+
+## Classification of one bank line
+
+```mermaid
+sequenceDiagram
+    participant PT as PageTransactions
+    participant Tx as Transaction
+    participant M as TransactionMapper
+    participant Desc as description_rules
+    participant Cls as classification_rules
+
+    PT->>Tx: date, amount, direction, raw_description
+    PT->>M: classify(txn)
+    M->>Desc: match pattern (priority)
+    Desc-->>M: meaningful_description, counterparty
+    M->>Cls: match meaning
+    Cls-->>M: type, ledger, category, capital/revenue
+    M->>Tx: fill classification fields + review_status
+```
+
+## Where provisional packs fit
+
+```mermaid
+flowchart TB
+    subgraph collateral [2025/collateral]
+        PDF[Bank PDFs]
+        STOCK[Closing Stock Schedule]
+        TAX[Income Tax Submission 2023]
+        BS[Balance Sheet Lead Schedules 2023]
+        PACK[2024 signed accounts — soon]
+    end
+
+    PDF -->|parse → write_year| TXN[(transactions)]
+    STOCK -.->|Ready artefact; not auto-posted yet| YE[YE stock journals]
+    TAX -->|import_provisional_2023_tax| PROV[(provisional_inputs)]
+    BS -->|import_provisional_2023_bs_leads| PROV
+    PACK -->|future| OB[(opening_balances)]
+    TXN -->|--post-journals| JE[(journal_entries)]
+    OB -.->|needed for balanced TB| TB[Trial balance / P&L / BS]
+    JE -.-> TB
+```
+
+Solid arrows = implemented. Dashed = planned / waiting on inputs.

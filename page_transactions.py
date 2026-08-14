@@ -7,10 +7,37 @@ Corrected version with robust FX description extraction & FX amount handling.
 from __future__ import annotations
 import re
 import unicodedata
-from typing import List, Optional
+from typing import List, Optional, Sequence
 
-from bookkeeping.transaction import Transaction
-from bookkeeping.transaction_mapper import TransactionMapper
+try:
+    from .transaction import Transaction
+    from .transaction_mapper import TransactionMapper
+except (ImportError, ModuleNotFoundError):
+    from transaction import Transaction
+    from transaction_mapper import TransactionMapper
+
+
+def _capital_or_revenue_from_type(transaction_type: str) -> str:
+    """Derive CAPITAL / REVENUE / UNKNOWN from classified transaction type."""
+    t = (transaction_type or "").strip().upper()
+    if t in {"CAPITAL_PURCHASE", "CAPITAL_SALE", "INVESTMENT_PURCHASE", "INVESTMENT_SALE"}:
+        return "CAPITAL"
+    if t in {"EXPENSE", "INCOME", "INTEREST", "BANK_CHARGE"}:
+        return "REVENUE"
+    # EMPLOYMENT_INCOME, DRAWINGS, loans, transfers, TAX_PAYMENT, etc.
+    return "UNKNOWN"
+
+
+def _review_fields_from_classify(matched_pattern: str, review_required: bool, review_reason: str):
+    """
+    Auto-classification confidence / status.
+    Matched rules → AUTO_CLASSIFIED; unmatched → UNREVIEWED.
+    """
+    if matched_pattern:
+        if review_required:
+            return "AUTO_CLASSIFIED", 40, True, review_reason or "matched rule needs review"
+        return "AUTO_CLASSIFIED", 100, False, ""
+    return "UNREVIEWED", None, True, review_reason or "no description rule matched"
 
 
 class PageTransactions:
@@ -38,25 +65,52 @@ class PageTransactions:
     )
 
     INFLOW_HINTS = re.compile(
-        r"(revcom|received|refund|credit|repay|pershing|cto|corp2003|CHQM CR|bal term|Rtn|NU006|Orlagh\s*SP|foley|\s*Credit\s*SP|h01)",
+        r"(revcom|received|refund|credit|repay|pershing|cto|corp2003|CHQM CR|bal term|Rtn|one4all|NU006|Orlagh\s*SP|foley|\s*Credit\s*SP|h01)",
         re.IGNORECASE,
     )
 
 
     # ----------------------------------------------------------------------
-    def __init__(self, lines: List[str], mapper: TransactionMapper):
-        self.raw_lines = [
-            unicodedata.normalize("NFKD", l).replace("\xa0", " ").strip()
-            for l in lines if l.strip()
-        ]
+    def __init__(
+        self,
+        lines: List[str],
+        mapper: TransactionMapper,
+        source_page: Optional[int] = None,
+        source_document: str = "",
+        line_directions: Optional[Sequence[Optional[str]]] = None,
+    ):
+        # Keep directions aligned with kept lines (skip blanks the same way)
+        kept_dirs: List[Optional[str]] = []
+        kept_lines: List[str] = []
+        for idx, raw in enumerate(lines):
+            if not raw or not raw.strip():
+                continue
+            kept_lines.append(
+                unicodedata.normalize("NFKD", raw).replace("\xa0", " ").strip()
+            )
+            if line_directions is not None and idx < len(line_directions):
+                d = line_directions[idx]
+                kept_dirs.append(d.upper() if d else None)
+            else:
+                kept_dirs.append(None)
+
+        self.raw_lines = kept_lines
+        self.line_directions = kept_dirs
         self.mapper = mapper
+        self.source_page = source_page
+        self.source_document = source_document or ""
         self._transactions: List[Transaction] = []
 
     # ----------------------------------------------------------------------
     def parse_transactions(self, debug: bool = False) -> None:
         last_date: Optional[str] = None
 
-        for line in self.raw_lines:
+        for line_idx, line in enumerate(self.raw_lines):
+            column_direction = (
+                self.line_directions[line_idx]
+                if line_idx < len(self.line_directions)
+                else None
+            )
 
             # 1. Detect date
             m_date = self.DATE_PATTERN.match(line)
@@ -147,8 +201,13 @@ class PageTransactions:
 
             # ----------------------------------------------------------
             # 6. inflow vs outflow
+            # Prefer PDF column position (Payments-in vs Payments-out).
+            # Do NOT force all "365 online" to outflow — credits use that
+            # narrative too (e.g. loan movements into the account).
             # ----------------------------------------------------------
-            if re.search(r"365\s*online", raw_desc, re.IGNORECASE):
+            if column_direction == "IN":
+                txn_type = "inflow"
+            elif column_direction == "OUT":
                 txn_type = "outflow"
             elif self.INFLOW_HINTS.search(raw_desc):
                 txn_type = "inflow"
@@ -156,21 +215,55 @@ class PageTransactions:
                 txn_type = "outflow"
 
             # ----------------------------------------------------------
-            # 7. Let the mapper normalise + map it (your architecture)
+            # 7. Classify: normalise → rules → accounting fields
             # ----------------------------------------------------------
-            meaning, mapped_col = self.mapper.map_description(raw_desc)
+            classified = self.mapper.classify(raw_desc)
+            review_status, confidence, review_required, review_reason = (
+                _review_fields_from_classify(
+                    classified.matched_pattern,
+                    classified.review_required,
+                    classified.review_reason,
+                )
+            )
+            ttype = classified.transaction_type
+            category = classified.bookkeeping_category
+            # Mapper defaults unmatched rows to Drawings (legacy outflow bias).
+            # Unmatched credits must not land in Drawings — use Other Income.
+            if not classified.matched_pattern:
+                category = "Other Income" if txn_type == "inflow" else "Drawings"
+            elif not category:
+                category = "Other Income" if txn_type == "inflow" else "Drawings"
+            # Loan money in is a receipt/drawdown, not a repayment
+            if txn_type == "inflow" and (ttype or "").upper() == "LOAN_REPAYMENT":
+                ttype = "LOAN_RECEIVED"
+                if not category or category.lower() in {"loan_repayment", "loan repayment"}:
+                    category = "Other Income"
+            # ODS continuity: spreadsheet column comes from bookkeeping_category
+            mapped_col = category
 
             # ----------------------------------------------------------
-            # 8. Build transaction
+            # 8. Build accounting Transaction (legacy ODS getters still work)
             # ----------------------------------------------------------
             txn = Transaction(
                 date=last_date,
+                amount=value,
+                direction="IN" if txn_type == "inflow" else "OUT",
                 raw_description=raw_desc,
-                description=meaning,
-                normalizedDesc=raw_desc,
+                normalised_description=classified.normalised_description,
+                meaningful_description=classified.meaningful_description,
+                bookkeeping_category=category,
+                counterparty=classified.counterparty,
+                transaction_type=ttype,
+                ledger_account=classified.ledger_account,
+                capital_or_revenue=_capital_or_revenue_from_type(ttype),
+                business_percentage=classified.business_percentage,
+                review_status=review_status,
+                review_required=review_required,
+                review_reason=review_reason,
+                confidence=confidence,
                 mapped_to_column=mapped_col,
-                value=value,
-                type=txn_type,
+                source_document=self.source_document,
+                source_page=self.source_page,
             )
 
             self._transactions.append(txn)

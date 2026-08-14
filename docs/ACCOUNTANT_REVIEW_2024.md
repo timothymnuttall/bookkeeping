@@ -1,0 +1,119 @@
+# 2024 accounts — workings note for accountant review
+
+**Prepared:** 2026-08-13  
+**Entity:** Timothy Nuttall, Beacon Stud, Kilcappagh, Cloneygowan, Co. Offaly — farm sole trader (thoroughbred breeding and farming)  
+**Accounting period (first build):** 1 Jan 2024 – 31 Dec 2024 · accrual basis  
+**Purpose:** Show sources, locked decisions, and opening figures so far — for review, not a final signed pack.
+
+Software lives in `accounts/bookkeeping/`. Year inputs under `accounts/2024/` (and shared stock/TB collateral as noted).
+
+---
+
+## 1. Approach
+
+We are building **2024** accounts first. Completing 2024 closing TB/BS is intended to supply **1 Jan 2025** openings (instead of waiting for a separate external 2024 signed pack).
+
+Cash bookkeeping (bank PDFs → classified transactions → ODS) is in place for 2024. Accounts-layer openings for 1 Jan 2024 have been loaded from the YE 2023 Trial Balance.
+
+---
+
+## 2. Locked decisions (with Tim)
+
+| Topic | Decision |
+| --- | --- |
+| First accounts year to produce | **2024** |
+| Stock BS total basis (schedule) | **Lower of cost and NRV** |
+| “In training” notes on stock schedule | **Narrative/status only** — no valuation effect |
+| Opening stock (horse farming) at 1 Jan 2024 | **Trial Balance figure €138,727** (not the schedule footer €83,060) |
+| Opening HIT stock | **TB €25,000** (separate BS line on TB) |
+| Do not invent | Missing YE figures; private-use %; FA from bank narrative alone |
+
+---
+
+## 3. Opening position at 1 Jan 2024 (loaded)
+
+**Source:** `2024/collateral/Trial Balance Year Ended 31.12.2023.xlsx`  
+**Import:** `bookkeeping/import_opening_balances_2024.py` → SQLite `opening_balances`  
+**Check:** Total debits = total credits = **€459,422.75** (no suspense plug)
+
+| Account (system code) | DR € | CR € | Notes |
+| --- | ---: | ---: | --- |
+| Freehold land & residence (1520) | 209,463.10 | | At cost |
+| Farm buildings (1530) | 15,000.00 | | At cost |
+| Accum. dep. — buildings (1539) | | 15,000.00 | b/f + charge |
+| Equipment (1500) | 4,525.00 | | At cost |
+| Accum. dep. — equipment (1509) | | 4,321.00 | b/f + charge |
+| Motor vehicles (1510) | 12,700.00 | | At cost |
+| Accum. dep. — motor (1519) | | 9,326.00 | b/f + charge − disposals |
+| Stock — horse farming (1200) | **138,727.00** | | Per TB (confirmed) |
+| Stock — horses in training (1210) | 25,000.00 | | Per TB |
+| Debtors (1100) | 356.48 | | |
+| BOI current account (1000) | 3,651.17 | | |
+| Prize bonds (1400) | 50,000.00 | | |
+| BOI term loan — land (2210) | | 104,030.62 | |
+| BOI mortgage — house (2220) | | 39,229.33 | |
+| Credit Union loan (2230) | | 5,756.75 | |
+| Accruals (2010) | | 1,557.00 | |
+| Owner capital (3000) | | 280,202.05 | Balancing / net assets figure |
+| **Totals** | **459,422.75** | **459,422.75** | |
+
+**Earlier draft (superseded):** openings from BS lead schedules + stock schedule €83,060 + suspense plug — replaced once the TB was available.
+
+**Stock schedule note:** `Closing Stock Schedule 31.12.2025.ods` sheet **2023** lower-of footer is €83,060. That register remains the detailed animal schedule; **accounts opening stock farming follows the TB**. Please confirm this treatment is acceptable.
+
+---
+
+## 4. Cash bookkeeping (2024) — status
+
+| Item | Status |
+| --- | --- |
+| Bank PDFs + Sprint 1 classification rules | In `2024/collateral/` |
+| SQLite transactions for 2024 | Generated via `bookkeeping/main.py` |
+| Outgoings / incomings ODS | Generating correctly |
+| Review CSV | `2024/output/review_items_2024.csv` |
+| Classification lock (`LOCKED`) | Still to complete for accounts posting preference |
+
+**Classification fix (2026-08-14):** sale of fencing (Niall O'Neill, €400) → **Other Income / ledger 4200** (was `customers` with blank ledger).
+
+---
+
+## 5. Not yet done (for file-ready 2024)
+
+- Year-end 2024 debtors, creditors/accruals, loan balances (or explicit waivers)
+- YE stock movement journals (open TB stock → sheet **2024** closing; confirm closing stock figure source: TB vs schedule)
+- Fixed asset additions/disposals / depreciation for 2024
+- Formal capital introduced / drawings schedule beyond bank classifications
+- Non-bank / personally paid business transactions (if any)
+- Draft P&L / BS / closing TB pack for sign-off
+- Tax bridge / Form 11 (later stage)
+
+---
+
+## 6. Key file index
+
+| Artefact | Path |
+| --- | --- |
+| YE 2023 Trial Balance | `2024/collateral/Trial Balance Year Ended 31.12.2023.xlsx` |
+| Stock register (multi-year) | `2025/collateral/Closing Stock Schedule 31.12.2025.ods` |
+| BS lead schedules (supporting) | `2024/collateral/Balance Sheet Lead Schedules.xlsx` (and/or 2025 copy) |
+| 2023 tax submission (C/F notes) | `2024/collateral/Income Tax Submission 2023.xlsx.ods` |
+| 2022 signed accounts (heading template only) | `2022/output/Accounts to Bank Year Ended 31 December 2022.xlsx` |
+| Living progress log | `bookkeeping/docs/PHASE2_PROGRESS.md` |
+| 2024 inputs checklist | `bookkeeping/docs/INPUTS_INVENTORY_2024.md` |
+| Prerequisites / decisions | `bookkeeping/docs/accounts_period_prereqs.md` |
+
+---
+
+## 7. Please review / confirm
+
+1. Opening TB mapping above (especially stock farming €138,727 + HIT €25,000).  
+2. Treatment of prize bonds as investments on the BS.  
+3. Capital €280,202.05 as the closing equity balancing figure from the TB.  
+4. Preferred source for **31 Dec 2024** closing stock when we get there (updated TB vs schedule lower-of).  
+5. Any YE 2024 schedules you will supply (debtors, creditors, loans, FA movements).
+
+---
+
+*This note is working documentation produced alongside the bookkeeping software build. It is not a substitute for signed accounts.*
+
+**Maintain with:** `PHASE2_PROGRESS.md` (changelog) and `CLASS_DIAGRAM.md` whenever the build moves on.

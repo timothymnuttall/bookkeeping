@@ -12,14 +12,20 @@ from odf.opendocument import OpenDocumentSpreadsheet
 from odf.table import Table, TableRow, TableCell
 from odf.text import P
 
-from bookkeeping.transaction_manager import TransactionManager
-from bookkeeping.transaction import Transaction
+try:
+    from .transaction_manager import TransactionManager
+    from .transaction import Transaction
+except (ImportError, ModuleNotFoundError):
+    from transaction_manager import TransactionManager
+    from transaction import Transaction
 
 
 class ODSWriter:
     """
-    Writes both outgoings and incomings workbooks from a list of enriched Transaction objects.
-    Now includes correct numeric cell handling.
+    Bookkeeping ODS reports from classified Transaction data.
+
+    After the SQLite cutover, load a TransactionManager from the database
+    (``SQLiteWriter.load_year_as_manager``) and pass that to ``write_year``.
     """
 
     DEFAULT_OUTGOINGS_HEADERS = [
@@ -95,6 +101,15 @@ class ODSWriter:
             return fallback
 
     # ----------------------------------------------------------
+    def write_year(self, transaction_manager: TransactionManager, year: int) -> tuple[Path, Path]:
+        """Write outgoings + incomings ODS for ``year`` from a manager (usually DB-backed)."""
+        outgoings = self.write_outgoings(transaction_manager, year)
+        incomings = self.write_incomings(
+            transaction_manager.get_transactions_for_year(year), year
+        )
+        return outgoings, incomings
+
+    # ----------------------------------------------------------
     def write_outgoings(self, transaction_manager: TransactionManager, year: int) -> Path:
         out_path = self.output_dir / f"bookkeeping_outgoings_{year}.ods"
         self.output_dir.mkdir(parents=True, exist_ok=True)
@@ -156,36 +171,44 @@ class ODSWriter:
         col_index = {h.lower(): i for i, h in enumerate(headers)}
 
         col_totals = [0.0] * len(headers)
-        
-        for txn  in transactions:
-            if txn.get_year() != year or txn.get_type() == "outflow":
-                continue
 
+        incomings = [
+            txn
+            for txn in transactions
+            if txn.get_year() == year and txn.get_type() != "outflow"
+        ]
+        # Chronological order for the single-sheet incomings workbook
+        incomings.sort(
+            key=lambda t: (
+                t.get_date_value() is None,
+                t.get_date_value() or t.date_str,
+                t.raw_description or "",
+            )
+        )
+
+        for txn in incomings:
             mapped_col = (txn.get_mapped_column() or "Other Income").lower()
             mapped_idx = col_index.get(mapped_col, col_index.get("other income", len(headers) - 1))
 
             row = [""] * len(headers)
             row[col_index["date"]] = txn.date_str
-#            row[col_index["description"]] = txn.get_description()
             row[col_index["total"]] = txn.get_value()
 
             if 0 <= mapped_idx < len(row):
                 row[mapped_idx] = txn.get_value()
 
-            # Compute totals (using numeric raw values)
             for idx, cell in enumerate(row):
                 if isinstance(cell, (int, float)):
                     col_totals[idx] += float(cell)
             table.addElement(self._make_row(row))
 
-            # Totals row
-            total_row = [""] * len(headers)
-            for idx, total in enumerate(col_totals):
-                if total != 0:
-                    total_row[idx] = total
+        total_row = [""] * len(headers)
+        for idx, total in enumerate(col_totals):
+            if total != 0:
+                total_row[idx] = total
         total_row[col_index["date"]] = "Totals"
         table.addElement(self._make_row(total_row))
-        
+
         doc.save(out_path)
         print(f"✅ Incomings written: {out_path}")
         return out_path

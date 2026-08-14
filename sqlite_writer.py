@@ -2,145 +2,812 @@
 """
 sqlite_writer.py
 ----------------
-Optional archival writer: takes all Transaction objects for a given year
-from TransactionManager and writes them into a SQLite database.
+SQLite store for frozen Transaction objects (MVP schema v2).
 
-- Does NOT affect spreadsheet generation.
-- Only used when a CLI flag (e.g. --store-to-db) is set.
+Write path: parse → ``write_year``.
+Read path: ``load_year`` / ``load_year_as_manager`` → ODSWriter (source of truth).
+
+Schema: ``sqlite_schema.py``. Money as integer cents.
 """
 
 from __future__ import annotations
 
+import hashlib
 import sqlite3
-from datetime import datetime
+import uuid
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional, List
+from typing import List, Optional
 
-from bookkeeping.transaction import Transaction
-from bookkeeping.transaction_manager import TransactionManager  # adjust import if needed
+try:
+    from .sqlite_schema import (
+        DDL,
+        DDL_V3,
+        LEDGER_ACCOUNT_SEEDS,
+        SCHEMA_VERSION,
+        TRANSACTION_TYPE_SEEDS,
+    )
+    from .transaction import Transaction
+    from .transaction_manager import TransactionManager
+except (ImportError, ModuleNotFoundError):
+    from sqlite_schema import (
+        DDL,
+        DDL_V3,
+        LEDGER_ACCOUNT_SEEDS,
+        SCHEMA_VERSION,
+        TRANSACTION_TYPE_SEEDS,
+    )
+    from transaction import Transaction
+    from transaction_manager import TransactionManager
+
+
+def _utcnow() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+def euros_to_cents(amount: float) -> int:
+    return int(round(float(amount) * 100))
+
+
+def cents_to_euros(cents: int) -> float:
+    return round(int(cents) / 100.0, 2)
+
+
+# Stable namespace for content-addressed transaction ids (re-runs must not duplicate)
+_TXN_UUID_NS = uuid.UUID("6ba7b810-9dad-11d1-80b4-00c04fd430c8")  # URL namespace
+
+
+def stable_transaction_uuid(
+    *,
+    transaction_date: str,
+    amount_cents: int,
+    direction: str,
+    raw_description: str,
+    source_document: str = "",
+    source_page: Optional[int] = None,
+    occurrence: int = 0,
+) -> str:
+    """
+    Deterministic id so re-parsing the same bank line upserts instead of inserting.
+
+    ``occurrence`` distinguishes true same-day duplicates (e.g. two €30 lottery
+    tickets) by order within the import batch (0, 1, 2, …).
+    """
+    page = -1 if source_page is None else int(source_page)
+    payload = "|".join(
+        [
+            (transaction_date or "").strip(),
+            str(int(amount_cents)),
+            (direction or "").strip().upper(),
+            (raw_description or "").strip(),
+            (source_document or "").strip(),
+            str(page),
+            str(int(occurrence)),
+        ]
+    )
+    return str(uuid.uuid5(_TXN_UUID_NS, f"bookkeeping:txn:{payload}"))
 
 
 class SQLiteWriter:
     def __init__(self, db_path: Path, debug: bool = False) -> None:
         self.db_path = Path(db_path)
         self.debug = debug
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.conn = sqlite3.connect(self.db_path)
         self.conn.row_factory = sqlite3.Row
+        self.conn.execute("PRAGMA foreign_keys = ON;")
+        self.conn.execute("PRAGMA journal_mode = WAL;")
         self._log(f"Connected to SQLite DB at {self.db_path}")
-        self._create_schema()
+        self._ensure_schema()
 
-    # ----------------------------------------------------------
     def _log(self, msg: str) -> None:
         if self.debug:
             print(f"[SQLiteWriter] {msg}")
 
     # ----------------------------------------------------------
-    def _create_schema(self) -> None:
-        """
-        Create a minimal 'transactions' table if it does not exist.
-        You can extend this schema later if you want more fields.
-        """
-        self._log("Ensuring 'transactions' table exists...")
+    def _ensure_schema(self) -> None:
         cur = self.conn.cursor()
         cur.execute(
-            """
-            CREATE TABLE IF NOT EXISTS transactions (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                date TEXT NOT NULL,
-                year INTEGER,
-                month TEXT,
-                day INTEGER,
-                description TEXT,
-                normalizedDesc TEXT,
-                mapped_to_column TEXT,
-                value REAL,
-                type TEXT,
-                raw_description TEXT,
-                ingestion_timestamp TEXT NOT NULL
-            );
-            """
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='schema_versions'"
         )
+        has_versions = cur.fetchone() is not None
+
+        current = 0
+        if has_versions:
+            row = cur.execute(
+                "SELECT MAX(version) AS v FROM schema_versions"
+            ).fetchone()
+            current = int(row["v"] or 0) if row else 0
+
+        # Phase-1 archive table without uuid → rename aside
+        cur.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='transactions'"
+        )
+        if cur.fetchone():
+            cols = {
+                r[1]
+                for r in cur.execute("PRAGMA table_info(transactions)").fetchall()
+            }
+            if "transaction_uuid" not in cols:
+                self._log("Renaming legacy transactions → transactions_v1_legacy")
+                cur.execute(
+                    "ALTER TABLE transactions RENAME TO transactions_v1_legacy"
+                )
+                self.conn.commit()
+
+        if current < 2:
+            self._log("Applying schema version 2 (cash MVP)")
+            self.conn.executescript(DDL)
+            self._seed_lookups()
+            cur.execute(
+                "INSERT OR IGNORE INTO schema_versions (version, applied_at, notes) "
+                "VALUES (?, ?, ?)",
+                (2, _utcnow(), "MVP nine tables + frozen Transaction 1:1 store"),
+            )
+            self.conn.commit()
+            current = 2
+
+        if current < 3:
+            self._log("Applying schema version 3 (journal scaffolding)")
+            self.conn.executescript(DDL_V3)
+            self._seed_lookups()
+            cur.execute(
+                "INSERT OR IGNORE INTO schema_versions (version, applied_at, notes) "
+                "VALUES (?, ?, ?)",
+                (3, _utcnow(), "accounting_periods + journal_entries/lines"),
+            )
+            self.conn.commit()
+        else:
+            self._log(f"Schema already at version {max(current, SCHEMA_VERSION)}")
+
+    def _seed_lookups(self) -> None:
+        cur = self.conn.cursor()
+        for code, name, affects in TRANSACTION_TYPE_SEEDS:
+            cur.execute(
+                """
+                INSERT OR IGNORE INTO transaction_types
+                    (code, name, affects_profit_loss)
+                VALUES (?, ?, ?)
+                """,
+                (code, name, affects),
+            )
+        for code, name, atype, bal in LEDGER_ACCOUNT_SEEDS:
+            cur.execute(
+                """
+                INSERT OR IGNORE INTO ledger_accounts
+                    (account_code, account_name, account_type, normal_balance)
+                VALUES (?, ?, ?, ?)
+                """,
+                (code, name, atype, bal),
+            )
         self.conn.commit()
-        self._log("Schema ready.")
+
+    # ----------------------------------------------------------
+    def _get_or_create_counterparty(self, name: str) -> Optional[int]:
+        name = (name or "").strip()
+        if not name:
+            return None
+        cur = self.conn.cursor()
+        row = cur.execute(
+            "SELECT id FROM counterparties WHERE name = ? COLLATE NOCASE",
+            (name,),
+        ).fetchone()
+        if row:
+            return int(row["id"])
+        cur.execute(
+            """
+            INSERT INTO counterparties (counterparty_uuid, name, counterparty_type)
+            VALUES (?, ?, ?)
+            """,
+            (str(uuid.uuid4()), name, "OTHER"),
+        )
+        return int(cur.lastrowid)
+
+    def _get_or_create_category(self, category: str) -> Optional[int]:
+        category = (category or "").strip()
+        if not category:
+            return None
+        code = category.lower().replace(" ", "_")[:64]
+        cur = self.conn.cursor()
+        row = cur.execute(
+            "SELECT id FROM bookkeeping_categories WHERE code = ? OR name = ? COLLATE NOCASE",
+            (code, category),
+        ).fetchone()
+        if row:
+            return int(row["id"])
+        cur.execute(
+            """
+            INSERT INTO bookkeeping_categories (code, name)
+            VALUES (?, ?)
+            """,
+            (code, category),
+        )
+        return int(cur.lastrowid)
+
+    def _lookup_type_id(self, code: str) -> Optional[int]:
+        code = (code or "").strip().upper()
+        if not code:
+            return None
+        row = self.conn.execute(
+            "SELECT id FROM transaction_types WHERE code = ?", (code,)
+        ).fetchone()
+        return int(row["id"]) if row else None
+
+    def _lookup_ledger_id(self, code: str) -> Optional[int]:
+        code = (code or "").strip()
+        if not code:
+            return None
+        row = self.conn.execute(
+            "SELECT id FROM ledger_accounts WHERE account_code = ?", (code,)
+        ).fetchone()
+        return int(row["id"]) if row else None
+
+    def _get_or_create_source_document(self, filename: str) -> Optional[int]:
+        filename = (filename or "").strip()
+        if not filename:
+            return None
+        path = Path(filename)
+        name = path.name
+        try:
+            digest = (
+                hashlib.sha256(path.read_bytes()).hexdigest()
+                if path.is_file()
+                else hashlib.sha256(name.encode("utf-8")).hexdigest()
+            )
+        except OSError:
+            digest = hashlib.sha256(name.encode("utf-8")).hexdigest()
+
+        cur = self.conn.cursor()
+        row = cur.execute(
+            "SELECT id FROM source_documents WHERE file_hash = ? OR filename = ?",
+            (digest, name),
+        ).fetchone()
+        if row:
+            return int(row["id"])
+        cur.execute(
+            """
+            INSERT INTO source_documents
+                (document_uuid, filename, file_hash, imported_at)
+            VALUES (?, ?, ?, ?)
+            """,
+            (str(uuid.uuid4()), name, digest, _utcnow()),
+        )
+        return int(cur.lastrowid)
 
     # ----------------------------------------------------------
     def _txn_to_params(self, txn: Transaction) -> tuple:
-        """
-        Convert a Transaction into a parameter tuple matching the INSERT order.
-        """
-        date_str = txn.date_str  # formatted date
-        year = txn.get_year()
-        month = txn.get_month()
-        day = txn.get_day()
-        description = txn.get_description()
-        normalized = txn.get_normalized_desc()
-        mapped_col = txn.get_mapped_column()
-        value = txn.get_value()
-        ttype = txn.get_type()
-        raw_desc = txn.get_raw_description()
-        ts = datetime.utcnow().isoformat(timespec="seconds")
-
-        return (
-            date_str,
-            year,
-            month,
-            day,
-            description,
-            normalized,
-            mapped_col,
-            value,
-            ttype,
-            raw_desc,
-            ts,
+        now = _utcnow()
+        bal_cents = (
+            euros_to_cents(txn.balance) if txn.balance is not None else None
         )
+        return (
+            txn.transaction_uuid,
+            txn.date_str,
+            txn.get_year(),
+            txn.get_month(),
+            txn.get_day(),
+            euros_to_cents(txn.amount),
+            txn.direction,
+            txn.raw_description or "",
+            txn.normalised_description or "",
+            txn.meaningful_description or "",
+            txn.bookkeeping_category or "",
+            txn.counterparty or "",
+            txn.transaction_type or "",
+            txn.ledger_account or "",
+            txn.capital_or_revenue or "UNKNOWN",
+            int(txn.business_percentage),
+            txn.review_status,
+            1 if txn.review_required else 0,
+            txn.review_reason or "",
+            txn.notes or "",
+            txn.source_document or "",
+            txn.source_page,
+            txn.confidence,
+            bal_cents,
+            txn.mapped_to_column or txn.bookkeeping_category or "",
+            self._get_or_create_counterparty(txn.counterparty),
+            self._get_or_create_category(
+                txn.bookkeeping_category or txn.mapped_to_column
+            ),
+            self._lookup_ledger_id(txn.ledger_account),
+            self._lookup_type_id(txn.transaction_type),
+            self._get_or_create_source_document(txn.source_document),
+            now,
+            now,
+        )
+
+    # ----------------------------------------------------------
+    def assign_stable_uuids(self, transactions: List[Transaction]) -> None:
+        """Overwrite ``transaction_uuid`` with content-addressed ids (in place)."""
+        from collections import defaultdict
+
+        seen: dict[tuple, int] = defaultdict(int)
+        for txn in transactions:
+            key = (
+                txn.date_str,
+                euros_to_cents(txn.amount),
+                txn.direction,
+                (txn.raw_description or "").strip(),
+                (txn.source_document or "").strip(),
+                txn.source_page if txn.source_page is not None else -1,
+            )
+            occ = seen[key]
+            seen[key] += 1
+            txn.transaction_uuid = stable_transaction_uuid(
+                transaction_date=txn.date_str,
+                amount_cents=key[1],
+                direction=txn.direction,
+                raw_description=key[3],
+                source_document=key[4],
+                source_page=None if key[5] == -1 else key[5],
+                occurrence=occ,
+            )
 
     # ----------------------------------------------------------
     def write_year(self, tm: TransactionManager, year: int) -> int:
         """
-        Connects to the DB, fetches all transactions for the given year
-        from the TransactionManager, and writes each one to the DB.
+        Upsert all transactions for ``year`` by stable ``transaction_uuid``.
 
-        Returns the number of rows inserted.
+        Re-runs replace prior rows for that year: orphans (old random UUIDs
+        from earlier buggy imports) are deleted. Returns rows written.
         """
         transactions: List[Transaction] = tm.get_transactions_for_year(year)
         self._log(f"Archiving {len(transactions)} transactions for year {year}")
 
         if not transactions:
-            self._log("No transactions to archive.")
+            # Clear year if re-import found nothing (avoid leaving stale copies)
+            self.conn.execute("DELETE FROM transactions WHERE year = ?", (year,))
+            self.conn.commit()
             return 0
+
+        self.assign_stable_uuids(transactions)
+        batch_uuids = [txn.transaction_uuid for txn in transactions]
+
+        sql = """
+            INSERT INTO transactions (
+                transaction_uuid, transaction_date, year, month, day,
+                amount_cents, direction, raw_description, normalised_description,
+                meaningful_description, bookkeeping_category, counterparty,
+                transaction_type, ledger_account, capital_or_revenue,
+                business_percentage, review_status, review_required,
+                review_reason, notes, source_document, source_page,
+                confidence, balance_cents, mapped_to_column,
+                counterparty_id, category_id, ledger_account_id,
+                transaction_type_id, source_document_id,
+                created_at, updated_at
+            ) VALUES (
+                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+            )
+            ON CONFLICT(transaction_uuid) DO UPDATE SET
+                transaction_date = excluded.transaction_date,
+                year = excluded.year,
+                month = excluded.month,
+                day = excluded.day,
+                amount_cents = excluded.amount_cents,
+                direction = excluded.direction,
+                raw_description = excluded.raw_description,
+                normalised_description = excluded.normalised_description,
+                meaningful_description = excluded.meaningful_description,
+                bookkeeping_category = excluded.bookkeeping_category,
+                counterparty = excluded.counterparty,
+                transaction_type = excluded.transaction_type,
+                ledger_account = excluded.ledger_account,
+                capital_or_revenue = excluded.capital_or_revenue,
+                business_percentage = excluded.business_percentage,
+                review_status = excluded.review_status,
+                review_required = excluded.review_required,
+                review_reason = excluded.review_reason,
+                notes = excluded.notes,
+                source_document = excluded.source_document,
+                source_page = excluded.source_page,
+                confidence = excluded.confidence,
+                balance_cents = excluded.balance_cents,
+                mapped_to_column = excluded.mapped_to_column,
+                counterparty_id = excluded.counterparty_id,
+                category_id = excluded.category_id,
+                ledger_account_id = excluded.ledger_account_id,
+                transaction_type_id = excluded.transaction_type_id,
+                source_document_id = excluded.source_document_id,
+                updated_at = excluded.updated_at
+        """
 
         cur = self.conn.cursor()
         try:
-            cur.execute("BEGIN;")  # one transaction for speed & integrity
+            cur.execute("BEGIN;")
             for txn in transactions:
-                params = self._txn_to_params(txn)
+                cur.execute(sql, self._txn_to_params(txn))
+            # Drop prior-run duplicates / stale UUIDs for this year
+            placeholders = ",".join("?" * len(batch_uuids))
+            cur.execute(
+                f"DELETE FROM transactions WHERE year = ? AND transaction_uuid NOT IN ({placeholders})",
+                [year, *batch_uuids],
+            )
+            self.conn.commit()
+        except Exception:
+            self.conn.rollback()
+            raise
+
+        self._log(f"Wrote {len(transactions)} transactions to {self.db_path}")
+        return len(transactions)
+
+    def load_transaction(self, transaction_uuid: str) -> Optional[dict]:
+        row = self.conn.execute(
+            "SELECT * FROM transactions WHERE transaction_uuid = ?",
+            (transaction_uuid,),
+        ).fetchone()
+        return dict(row) if row else None
+
+    @staticmethod
+    def row_to_transaction(row: sqlite3.Row | dict) -> Transaction:
+        """Rebuild a frozen Transaction from a ``transactions`` table row."""
+        d = dict(row)
+        bal = d.get("balance_cents")
+        return Transaction(
+            date=d["transaction_date"],
+            amount=cents_to_euros(d["amount_cents"]),
+            direction=d["direction"],
+            raw_description=d.get("raw_description") or "",
+            normalised_description=d.get("normalised_description") or "",
+            meaningful_description=d.get("meaningful_description") or "",
+            bookkeeping_category=d.get("bookkeeping_category") or "",
+            counterparty=d.get("counterparty") or "",
+            transaction_type=d.get("transaction_type") or "",
+            ledger_account=d.get("ledger_account") or "",
+            capital_or_revenue=d.get("capital_or_revenue") or "UNKNOWN",
+            business_percentage=int(d.get("business_percentage") or 100),
+            review_status=d.get("review_status") or "UNREVIEWED",
+            review_required=bool(d.get("review_required")),
+            review_reason=d.get("review_reason") or "",
+            notes=d.get("notes") or "",
+            source_document=d.get("source_document") or "",
+            source_page=d.get("source_page"),
+            transaction_uuid=d["transaction_uuid"],
+            confidence=d.get("confidence"),
+            balance=cents_to_euros(bal) if bal is not None else None,
+            mapped_to_column=d.get("mapped_to_column")
+            or d.get("bookkeeping_category")
+            or "",
+        )
+
+    def load_year(self, year: int) -> List[Transaction]:
+        """Load all transactions for ``year``, ordered by date then id."""
+        rows = self.conn.execute(
+            """
+            SELECT * FROM transactions
+            WHERE year = ?
+            ORDER BY transaction_date, id
+            """,
+            (year,),
+        ).fetchall()
+        txns = [self.row_to_transaction(r) for r in rows]
+        self._log(f"Loaded {len(txns)} transactions for year {year}")
+        return txns
+
+    def load_year_as_manager(self, year: int) -> TransactionManager:
+        """Return a TransactionManager populated from SQLite for ``year``."""
+        tm = TransactionManager()
+        for txn in self.load_year(year):
+            tm.add_transaction(txn)
+        return tm
+
+    def count_year(self, year: int) -> int:
+        row = self.conn.execute(
+            "SELECT COUNT(*) AS n FROM transactions WHERE year = ?",
+            (year,),
+        ).fetchone()
+        return int(row["n"]) if row else 0
+
+    # ----------------------------------------------------------
+    # Stage 1 journals
+    # ----------------------------------------------------------
+    def ensure_accounting_period(self, year: int) -> int:
+        """Insert default calendar period for ``year`` if missing; return id."""
+        try:
+            from .accounts.period import default_period_for_year
+        except (ImportError, ModuleNotFoundError):
+            from accounts.period import default_period_for_year
+
+        period = default_period_for_year(year)
+        cur = self.conn.cursor()
+        row = cur.execute(
+            "SELECT id FROM accounting_periods WHERE label = ?",
+            (period.label,),
+        ).fetchone()
+        if row:
+            return int(row["id"])
+        cur.execute(
+            """
+            INSERT INTO accounting_periods (
+                label, start_date, end_date, tax_year,
+                trade_name, accounting_basis, status, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                period.label,
+                period.start_date.isoformat(),
+                period.end_date.isoformat(),
+                period.tax_year,
+                period.trade_name,
+                period.accounting_basis,
+                period.status,
+                _utcnow(),
+            ),
+        )
+        self.conn.commit()
+        return int(cur.lastrowid)
+
+    def post_journals_for_year(
+        self,
+        year: int,
+        *,
+        locked_only: bool = False,
+        replace: bool = True,
+    ) -> dict:
+        """
+        Build and persist cash journals for bank transactions in ``year``.
+
+        By default posts AUTO_CLASSIFIED as DRAFT (scaffolding). Use
+        ``locked_only=True`` to restrict to LOCKED rows.
+        """
+        try:
+            from .accounts.poster import JournalPoster
+            from .accounts.period import default_period_for_year
+        except (ImportError, ModuleNotFoundError):
+            from accounts.poster import JournalPoster
+            from accounts.period import default_period_for_year
+
+        period_id = self.ensure_accounting_period(year)
+        period = default_period_for_year(year)
+        txns = self.load_year(year)
+        result = JournalPoster(period=period).build_entries(
+            txns, locked_only=locked_only, allow_draft=not locked_only
+        )
+
+        cur = self.conn.cursor()
+        try:
+            cur.execute("BEGIN;")
+            if replace:
                 cur.execute(
                     """
-                    INSERT INTO transactions (
-                        date,
-                        year,
-                        month,
-                        day,
-                        description,
-                        normalizedDesc,
-                        mapped_to_column,
-                        value,
-                        type,
-                        raw_description,
-                        ingestion_timestamp
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    DELETE FROM journal_lines WHERE journal_entry_id IN (
+                        SELECT id FROM journal_entries WHERE period_id = ?
+                    )
                     """,
-                    params,
+                    (period_id,),
+                )
+                cur.execute(
+                    "DELETE FROM journal_entries WHERE period_id = ?",
+                    (period_id,),
+                )
+
+            now = _utcnow()
+            for entry in result.entries:
+                cur.execute(
+                    """
+                    INSERT INTO journal_entries (
+                        entry_uuid, period_id, entry_date, narration,
+                        source_transaction_uuid, status, review_required,
+                        created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        entry.entry_uuid,
+                        period_id,
+                        entry.entry_date,
+                        entry.narration,
+                        entry.source_transaction_uuid,
+                        entry.status,
+                        1 if entry.review_required else 0,
+                        now,
+                        now,
+                    ),
+                )
+                entry_id = int(cur.lastrowid)
+                for i, line in enumerate(entry.lines, start=1):
+                    cur.execute(
+                        """
+                        INSERT INTO journal_lines (
+                            journal_entry_id, line_no, account_code,
+                            debit_cents, credit_cents, memo
+                        ) VALUES (?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            entry_id,
+                            i,
+                            line.account_code,
+                            line.debit_cents,
+                            line.credit_cents,
+                            line.memo,
+                        ),
+                    )
+            self.conn.commit()
+        except Exception:
+            self.conn.rollback()
+            raise
+
+        stats = {
+            "period_id": period_id,
+            "posted": result.posted,
+            "skipped": result.skipped,
+            "review_flagged": result.review_flagged,
+        }
+        self._log(
+            f"Posted {stats['posted']} journals for {year} "
+            f"(skipped={stats['skipped']}, review={stats['review_flagged']})"
+        )
+        return stats
+
+    def count_journals(self, year: int) -> int:
+        period = self.conn.execute(
+            "SELECT id FROM accounting_periods WHERE tax_year = ?",
+            (year,),
+        ).fetchone()
+        if not period:
+            return 0
+        row = self.conn.execute(
+            "SELECT COUNT(*) AS n FROM journal_entries WHERE period_id = ?",
+            (period["id"],),
+        ).fetchone()
+        return int(row["n"]) if row else 0
+
+    def lock_year(self, year: int) -> dict:
+        """
+        Set ``review_status = LOCKED`` for all transactions in ``year``.
+
+        Clears ``review_required``. Returns counts before/after.
+        """
+        before = self.conn.execute(
+            """
+            SELECT review_status, COUNT(*) AS n
+            FROM transactions WHERE year = ?
+            GROUP BY review_status
+            """,
+            (year,),
+        ).fetchall()
+        total = self.count_year(year)
+        if total == 0:
+            return {"year": year, "updated": 0, "total": 0, "before": {}}
+
+        cur = self.conn.execute(
+            """
+            UPDATE transactions
+            SET review_status = 'LOCKED',
+                review_required = 0,
+                updated_at = ?
+            WHERE year = ?
+            """,
+            (_utcnow(), year),
+        )
+        self.conn.commit()
+        return {
+            "year": year,
+            "updated": int(cur.rowcount),
+            "total": total,
+            "before": {str(r["review_status"]): int(r["n"]) for r in before},
+        }
+
+    def unlock_year(self, year: int) -> dict:
+        """
+        Set ``review_status = REVIEWED`` for previously LOCKED rows in ``year``.
+
+        Leaves non-LOCKED rows unchanged. Returns counts before/after.
+        """
+        before = self.conn.execute(
+            """
+            SELECT review_status, COUNT(*) AS n
+            FROM transactions WHERE year = ?
+            GROUP BY review_status
+            """,
+            (year,),
+        ).fetchall()
+        total = self.count_year(year)
+        locked = self.conn.execute(
+            "SELECT COUNT(*) AS n FROM transactions WHERE year = ? AND review_status = 'LOCKED'",
+            (year,),
+        ).fetchone()
+        locked_n = int(locked["n"]) if locked else 0
+        if total == 0 or locked_n == 0:
+            return {
+                "year": year,
+                "updated": 0,
+                "total": total,
+                "before": {str(r["review_status"]): int(r["n"]) for r in before},
+            }
+
+        cur = self.conn.execute(
+            """
+            UPDATE transactions
+            SET review_status = 'REVIEWED',
+                updated_at = ?
+            WHERE year = ? AND review_status = 'LOCKED'
+            """,
+            (_utcnow(), year),
+        )
+        self.conn.commit()
+        return {
+            "year": year,
+            "updated": int(cur.rowcount),
+            "total": total,
+            "before": {str(r["review_status"]): int(r["n"]) for r in before},
+        }
+
+    def ensure_ledger_account(
+        self,
+        code: str,
+        name: str,
+        account_type: str,
+        normal_balance: str,
+    ) -> None:
+        """Insert ledger account if missing (does not overwrite existing)."""
+        self.conn.execute(
+            """
+            INSERT OR IGNORE INTO ledger_accounts
+                (account_code, account_name, account_type, normal_balance)
+            VALUES (?, ?, ?, ?)
+            """,
+            (code, name, account_type, normal_balance),
+        )
+        self.conn.commit()
+
+    def replace_opening_balances(
+        self,
+        year: int,
+        lines: List,
+    ) -> dict:
+        """
+        Replace all opening_balances for the period ``year``.
+
+        ``lines`` are objects with account_code, debit_cents, credit_cents, notes
+        (e.g. accounts.openings.OpeningBalanceLine).
+        """
+        period_id = self.ensure_accounting_period(year)
+        try:
+            from .accounts.openings import OPENING_LEDGER_EXTRAS
+        except (ImportError, ModuleNotFoundError):
+            from accounts.openings import OPENING_LEDGER_EXTRAS
+        for code, name, atype, bal in OPENING_LEDGER_EXTRAS:
+            self.ensure_ledger_account(code, name, atype, bal)
+
+        cur = self.conn.cursor()
+        cur.execute("BEGIN;")
+        try:
+            cur.execute(
+                "DELETE FROM opening_balances WHERE period_id = ?",
+                (period_id,),
+            )
+            for ln in lines:
+                cur.execute(
+                    """
+                    INSERT INTO opening_balances (
+                        period_id, account_code, debit_cents, credit_cents, notes
+                    ) VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (
+                        period_id,
+                        ln.account_code,
+                        int(ln.debit_cents or 0),
+                        int(ln.credit_cents or 0),
+                        ln.notes or None,
+                    ),
                 )
             self.conn.commit()
         except Exception:
             self.conn.rollback()
             raise
 
-        self._log(f"Archived {len(transactions)} transactions to {self.db_path}")
-        return len(transactions)
+        debits = sum(int(ln.debit_cents or 0) for ln in lines)
+        credits = sum(int(ln.credit_cents or 0) for ln in lines)
+        return {
+            "period_id": period_id,
+            "year": year,
+            "rows": len(lines),
+            "debit_cents": debits,
+            "credit_cents": credits,
+            "balanced": debits == credits,
+        }
 
-    # ----------------------------------------------------------
     def close(self) -> None:
         self.conn.close()
         self._log("Connection closed.")

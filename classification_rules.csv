@@ -1,0 +1,31 @@
+meaning,bookkeeping_category,transaction_type,ledger_account,business_percentage,review_required
+insurance,drawings,EXPENSE,,100,true
+agri loan,bank int,LOAN_REPAYMENT,2200,100,true
+jeep repairs,motor,EXPENSE,6200,100,false
+personal,drawings,DRAWINGS,3200,0,true
+horse equipment,creditors,EXPENSE,5010,100,true
+horse books,creditors,EXPENSE,,100,true
+horse feed,creditors,EXPENSE,5010,100,false
+salary,sundry,EXPENSE,6000,100,true
+train trave,drawings,EXPENSE,6200,0,true
+bank fee,bank int,BANK_CHARGE,6600,100,false
+jeep test,motor,EXPENSE,6200,100,false
+accountant,creditors,EXPENSE,6100,100,false
+vet,creditors,EXPENSE,5020,100,false
+horse website,creditors,EXPENSE,,100,true
+training fees,drawings,EXPENSE,,100,true
+tbd,sundry,UNKNOWN,,100,true
+travel,personal,EXPENSE,6200,0,true
+farrier,creditors,EXPENSE,5030,100,false
+shed clearance,creditors,EXPENSE,,100,true
+solicitor,sundry,EXPENSE,6100,100,false
+bank fees,bank int,BANK_CHARGE,6600,100,false
+goffs fees,creditors,EXPENSE,,100,true
+cash,drawings,DRAWINGS,3200,0,true
+office materials,creditors,EXPENSE,,100,true
+road toll,motor,EXPENSE,6200,100,false
+diesel,motor,EXPENSE,6200,100,true
+road tax,motor,EXPENSE,6200,100,false
+internet,internet,EXPENSE,6400,100,true
+hardware,creditors,EXPENSE,,100,true
+train travel,drawings,EXPENSE,6200,0,true

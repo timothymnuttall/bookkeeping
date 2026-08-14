@@ -1,0 +1,45 @@
+pattern,meaning,counterparty,match_type,priority,review_required
+op/boi life sepa dd,insurance,Bank of Ireland Life,CONTAINS,100,false
+to a/c 82627228 so,agri loan,,CONTAINS,100,false
+posc<> tw motors,jeep repairs,TW Motors,CONTAINS,100,false
+pos<> circle k m9,personal,,CONTAINS,100,true
+posc<> supervalu,personal,,CONTAINS,100,true
+posc<> stradbally,horse equipment,,CONTAINS,100,false
+posc<> dunnes bar,personal,,CONTAINS,100,true
+pos<> amazon.uk pa,horse books,,CONTAINS,100,false
+pos<> amzn marketp,horse books,,CONTAINS,100,false
+pos<> brophy agris,horse feed,Brophy Agri,CONTAINS,100,false
+posc<> eir hsq,salary,,CONTAINS,100,false
+posc<> irish rail,train travel,Irish Rail,CONTAINS,100,false
+o/draft facility fee,bank fee,,CONTAINS,100,false
+pos<> premier lott,personal,,CONTAINS,100,true
+pos<> squarespace,horse website,Squarespace,CONTAINS,100,false
+365 online goretti f,training fees,,CONTAINS,100,false
+cheque,tbd,,CONTAINS,100,true
+pos<> kearneys,horse feed,Kearneys,CONTAINS,100,false
+posc<> ncbi portar,jeep test,NCBI Portarlington,CONTAINS,100,false
+pos<> george kehoe,horse feed,George Kehoe,CONTAINS,100,false
+dd biis a/c sepa dd,insurance,Bank of Ireland Insurance,CONTAINS,100,false
+pos<> apple.com/bi,personal,,CONTAINS,100,true
+365 online tadhg br,accountant,Tadhg Browne,CONTAINS,100,false
+365 online b and b,vet,B and B Veterinary,CONTAINS,100,false
+posc<> luas transd,travel,,CONTAINS,100,false
+posc<> solid fuel,personal,,CONTAINS,100,true
+365 online jeremy,farrier,Jeremy (Farrier),CONTAINS,100,false
+365 online moira mc,vet,Moira Mc (Vet),CONTAINS,100,false
+pos<> otoole skip,shed clearance,O'Toole Skip,CONTAINS,100,false
+365 online boland a,solicitor,Boland (Solicitor),CONTAINS,100,false
+365 online dillon so,solicitor,Dillon (Solicitor),CONTAINS,100,false
+govt duty atm/pos3691,bank fees,,CONTAINS,100,false
+pos<> angardasioch,personal,,CONTAINS,100,true
+fee: maintaining acc,bank fees,,CONTAINS,100,false
+365 online goffs blo,goffs fees,Goffs,CONTAINS,100,false
+atmd 04feb boi 906494,cash,,CONTAINS,100,false
+pos<> treacys bar,personal,,CONTAINS,100,true
+365 online michael,vet,Michael (Vet),CONTAINS,100,false
+pos<> sp equistore,horse equipment,SP Equistore,CONTAINS,100,false
+posc<> ctb recycli,shed clearance,CTB Recycling,CONTAINS,100,false
+posc<> mahers spar,personal,,CONTAINS,100,true
+posc<> an post-off,office materials,,CONTAINS,100,false
+posc<> the lord ba,personal,,CONTAINS,100,true
+pos<> eflow.ie,road toll,eFlow,CONTAINS,100,false

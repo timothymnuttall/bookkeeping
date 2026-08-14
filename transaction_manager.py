@@ -20,7 +20,11 @@ Example:
 from __future__ import annotations
 from typing import List, Optional
 from dataclasses import dataclass
-from bookkeeping.transaction import Transaction
+
+try:
+    from .transaction import Transaction
+except (ImportError, ModuleNotFoundError):
+    from transaction import Transaction
 
 
 class TransactionManager:
