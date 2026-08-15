@@ -15,6 +15,15 @@ Escape hatch (ODS from in-memory parse, optional DB archive):
 
 Rules only:
   --sync-rules
+
+Accounts pack from SQLite (Opening TB + milestones):
+  --export-accounts
+
+YE stock movement journals (farming + HIT):
+  --post-stock-journals
+
+YE FA depreciation journals (provisional rates):
+  --post-fa-journals
 """
 
 from __future__ import annotations
@@ -29,6 +38,13 @@ try:
     from .sqlite_writer import SQLiteWriter
     from .csv_db_sync import RulesCsvSync, collateral_dir_from_parser_maps
     from .review_report import print_classification_summary, write_review_csv
+    from .accounts.accounts_ods import write_accounts_workbook
+    from .accounts.stock_journals import YE_2024_STOCK, stock_movement_summary
+    from .accounts.fa_journals import (
+        YE_2024_FA_BASE,
+        fa_register_rows,
+        with_additions,
+    )
 except (ImportError, ModuleNotFoundError):
     from parser import Parser
     from ods_writer import ODSWriter
@@ -36,6 +52,13 @@ except (ImportError, ModuleNotFoundError):
     from sqlite_writer import SQLiteWriter
     from csv_db_sync import RulesCsvSync, collateral_dir_from_parser_maps
     from review_report import print_classification_summary, write_review_csv
+    from accounts.accounts_ods import write_accounts_workbook
+    from accounts.stock_journals import YE_2024_STOCK, stock_movement_summary
+    from accounts.fa_journals import (
+        YE_2024_FA_BASE,
+        fa_register_rows,
+        with_additions,
+    )
 
 
 def _require_db_path(parser: Parser) -> Path:
@@ -125,6 +148,30 @@ def main() -> None:
         action="store_true",
         help="Write review_items_<year>.csv to the output dir",
     )
+    ap.add_argument(
+        "--export-accounts",
+        action="store_true",
+        help=(
+            "Write Accounts_<year>.ods from SQLite (Milestones + Opening_TB "
+            "+ Stock_YE) then exit"
+        ),
+    )
+    ap.add_argument(
+        "--post-stock-journals",
+        action="store_true",
+        help=(
+            "Post DRAFT YE stock movement journals (farming + HIT) for --year "
+            "then exit (does not replace cash journals)"
+        ),
+    )
+    ap.add_argument(
+        "--post-fa-journals",
+        action="store_true",
+        help=(
+            "Post DRAFT YE FA depreciation journals for --year "
+            "(provisional YE 2023 rates; additions already in cash journals)"
+        ),
+    )
     args = ap.parse_args()
 
     if args.regen_from_db and args.ods_from_memory:
@@ -133,6 +180,107 @@ def main() -> None:
     parser = Parser(config_path=args.config, debug=args.debug)
     output_path = parser.get_output_path()
     writer = ODSWriter(output_dir=output_path, debug=args.debug)
+
+    if args.post_fa_journals:
+        if args.year != 2024:
+            raise SystemExit(
+                "--post-fa-journals currently supports --year 2024 only "
+                "(YE_2024_FA_BASE provisional rates)."
+            )
+        db_path = _require_db_path(parser)
+        store = SQLiteWriter(db_path, debug=args.debug)
+        try:
+            base = YE_2024_FA_BASE
+            stats = store.post_ye_fa_journals(
+                args.year,
+                equipment_dep=base.equipment.dep_charge,
+                motor_dep=base.motor.dep_charge,
+                buildings_dep=base.buildings.dep_charge,
+            )
+            print(
+                f"🏗️  YE FA dep journals for {args.year}: posted={stats['posted']} "
+                f"equip_add={stats['equipment_additions']:,.2f} "
+                f"motor_add={stats['motor_additions']:,.2f} "
+                f"dep equip={stats['equipment_dep']:,.2f} "
+                f"motor={stats['motor_dep']:,.2f} "
+                f"buildings={stats['buildings_dep']:,.2f} "
+                f"(DRAFT; review_required)"
+            )
+        finally:
+            store.close()
+        return
+
+    if args.post_stock_journals:
+        if args.year != 2024:
+            raise SystemExit(
+                "--post-stock-journals currently supports --year 2024 only "
+                "(locked figures in accounts.stock_journals.YE_2024_STOCK)."
+            )
+        db_path = _require_db_path(parser)
+        store = SQLiteWriter(db_path, debug=args.debug)
+        try:
+            fig = YE_2024_STOCK
+            stats = store.post_ye_stock_journals(
+                args.year,
+                farming_open=fig.farming_open,
+                farming_close=fig.farming_close,
+                hit_open=fig.hit_open,
+                hit_close=fig.hit_close,
+            )
+            print(
+                f"🐴 YE stock journals for {args.year}: posted={stats['posted']} "
+                f"farming_mv={stats['farming_movement_euros']:,.2f} "
+                f"hit_mv={stats['hit_movement_euros']:,.2f} (DRAFT)"
+            )
+        finally:
+            store.close()
+        return
+
+    if args.export_accounts:
+        db_path = _require_db_path(parser)
+        store = SQLiteWriter(db_path, debug=args.debug)
+        try:
+            lines = store.load_opening_balances(args.year)
+            if not lines:
+                print(
+                    f"⚠️  No opening_balances for {args.year} in {db_path}. "
+                    "Import YE TB first (e.g. import_opening_balances_2024.py)."
+                )
+                return
+            out_dir = Path(output_path) if output_path else Path("./output")
+            out_file = out_dir / f"Accounts_{args.year}.ods"
+            stock_rows = None
+            fa_rows = None
+            if args.year == 2024:
+                stock_rows = stock_movement_summary(YE_2024_STOCK)
+                adds = store.capital_purchase_additions_by_ledger(args.year)
+                fa_rows = fa_register_rows(
+                    with_additions(
+                        YE_2024_FA_BASE,
+                        equipment_additions=adds.get("1500", 0.0),
+                        motor_additions=adds.get("1510", 0.0),
+                        buildings_additions=adds.get("1530", 0.0),
+                        land_additions=adds.get("1520", 0.0),
+                    )
+                )
+            write_accounts_workbook(
+                year=args.year,
+                opening_lines=lines,
+                output_path=out_file,
+                stock_rows=stock_rows,
+                fa_rows=fa_rows,
+            )
+            debits = sum(int(r["debit_cents"] or 0) for r in lines)
+            credits = sum(int(r["credit_cents"] or 0) for r in lines)
+            bal = "balanced" if debits == credits else "OUT OF BALANCE"
+            print(
+                f"📒 Accounts pack → {out_file} "
+                f"(Opening_TB lines={len(lines)} "
+                f"DR={debits/100:.2f} CR={credits/100:.2f} {bal})"
+            )
+        finally:
+            store.close()
+        return
 
     if args.sync_rules:
         db_path = _require_db_path(parser)

@@ -17,7 +17,7 @@ import sqlite3
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 try:
     from .sqlite_schema import (
@@ -569,16 +569,23 @@ class SQLiteWriter:
         try:
             cur.execute("BEGIN;")
             if replace:
+                # Keep YE / manual journals (source uuid ye-…); only rebuild cash
                 cur.execute(
                     """
                     DELETE FROM journal_lines WHERE journal_entry_id IN (
-                        SELECT id FROM journal_entries WHERE period_id = ?
+                        SELECT id FROM journal_entries
+                        WHERE period_id = ?
+                          AND source_transaction_uuid NOT LIKE 'ye-%'
                     )
                     """,
                     (period_id,),
                 )
                 cur.execute(
-                    "DELETE FROM journal_entries WHERE period_id = ?",
+                    """
+                    DELETE FROM journal_entries
+                    WHERE period_id = ?
+                      AND source_transaction_uuid NOT LIKE 'ye-%'
+                    """,
                     (period_id,),
                 )
 
@@ -638,6 +645,298 @@ class SQLiteWriter:
             f"(skipped={stats['skipped']}, review={stats['review_flagged']})"
         )
         return stats
+
+    def post_ye_stock_journals(
+        self,
+        year: int,
+        *,
+        farming_open: float,
+        farming_close: float,
+        hit_open: float,
+        hit_close: float,
+    ) -> dict:
+        """
+        Replace YE stock movement journals for ``year`` (farming + HIT).
+
+        Does not touch cash bank journals. Uses source uuids ``ye-stock:…``.
+        """
+        try:
+            from .accounts.period import default_period_for_year
+            from .accounts.stock_journals import (
+                STOCK_MOVEMENT_CODE,
+                STOCK_MOVEMENT_NAME,
+                YeStockFigures,
+                YE_STOCK_SOURCE_PREFIX,
+                build_ye_stock_entries,
+            )
+        except (ImportError, ModuleNotFoundError):
+            from accounts.period import default_period_for_year
+            from accounts.stock_journals import (
+                STOCK_MOVEMENT_CODE,
+                STOCK_MOVEMENT_NAME,
+                YeStockFigures,
+                YE_STOCK_SOURCE_PREFIX,
+                build_ye_stock_entries,
+            )
+
+        self.ensure_ledger_account(
+            STOCK_MOVEMENT_CODE,
+            STOCK_MOVEMENT_NAME,
+            "COST_OF_SALES",
+            "DEBIT",
+        )
+        period_id = self.ensure_accounting_period(year)
+        period = default_period_for_year(year)
+        figures = YeStockFigures(
+            farming_open=farming_open,
+            farming_close=farming_close,
+            hit_open=hit_open,
+            hit_close=hit_close,
+        )
+        entries = build_ye_stock_entries(year, figures, period=period)
+
+        cur = self.conn.cursor()
+        try:
+            cur.execute("BEGIN;")
+            cur.execute(
+                """
+                DELETE FROM journal_lines WHERE journal_entry_id IN (
+                    SELECT id FROM journal_entries
+                    WHERE period_id = ?
+                      AND source_transaction_uuid LIKE ?
+                )
+                """,
+                (period_id, f"{YE_STOCK_SOURCE_PREFIX}%"),
+            )
+            cur.execute(
+                """
+                DELETE FROM journal_entries
+                WHERE period_id = ?
+                  AND source_transaction_uuid LIKE ?
+                """,
+                (period_id, f"{YE_STOCK_SOURCE_PREFIX}%"),
+            )
+            now = _utcnow()
+            for entry in entries:
+                cur.execute(
+                    """
+                    INSERT INTO journal_entries (
+                        entry_uuid, period_id, entry_date, narration,
+                        source_transaction_uuid, status, review_required,
+                        created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        entry.entry_uuid,
+                        period_id,
+                        entry.entry_date,
+                        entry.narration,
+                        entry.source_transaction_uuid,
+                        entry.status,
+                        1 if entry.review_required else 0,
+                        now,
+                        now,
+                    ),
+                )
+                entry_id = int(cur.lastrowid)
+                for i, line in enumerate(entry.lines, start=1):
+                    cur.execute(
+                        """
+                        INSERT INTO journal_lines (
+                            journal_entry_id, line_no, account_code,
+                            debit_cents, credit_cents, memo
+                        ) VALUES (?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            entry_id,
+                            i,
+                            line.account_code,
+                            line.debit_cents,
+                            line.credit_cents,
+                            line.memo,
+                        ),
+                    )
+            self.conn.commit()
+        except Exception:
+            self.conn.rollback()
+            raise
+
+        return {
+            "period_id": period_id,
+            "posted": len(entries),
+            "farming_movement_euros": round(farming_close - farming_open, 2),
+            "hit_movement_euros": round(hit_close - hit_open, 2),
+        }
+
+    def capital_purchase_additions_by_ledger(self, year: int) -> Dict[str, float]:
+        """Sum OUT CAPITAL_PURCHASE amounts by ledger_account for ``year``."""
+        rows = self.conn.execute(
+            """
+            SELECT COALESCE(ledger_account, '') AS ledger_account,
+                   SUM(amount_cents) AS cents
+            FROM transactions
+            WHERE year = ?
+              AND direction = 'OUT'
+              AND UPPER(COALESCE(transaction_type, '')) = 'CAPITAL_PURCHASE'
+            GROUP BY 1
+            """,
+            (year,),
+        ).fetchall()
+        out: Dict[str, float] = {}
+        for r in rows:
+            code = (r["ledger_account"] or "").strip() or "1500"
+            out[code] = out.get(code, 0.0) + cents_to_euros(int(r["cents"] or 0))
+        return out
+
+    def post_ye_fa_journals(
+        self,
+        year: int,
+        *,
+        equipment_dep: float,
+        motor_dep: float,
+        buildings_dep: float = 0.0,
+    ) -> dict:
+        """
+        Replace YE FA depreciation journals for ``year``.
+
+        Does not touch cash or stock journals. Sources ``ye-fa:…``.
+        Additions come from bank CAPITAL_PURCHASE journals already posted.
+        """
+        try:
+            from .accounts.fa_journals import (
+                DEP_LEDGER_EXTRAS,
+                FaClassOpen,
+                YE_2024_FA_BASE,
+                YE_FA_SOURCE_PREFIX,
+                Ye2024FaFigures,
+                build_ye_fa_dep_entries,
+                with_additions,
+            )
+            from .accounts.period import default_period_for_year
+        except (ImportError, ModuleNotFoundError):
+            from accounts.fa_journals import (
+                DEP_LEDGER_EXTRAS,
+                FaClassOpen,
+                YE_2024_FA_BASE,
+                YE_FA_SOURCE_PREFIX,
+                Ye2024FaFigures,
+                build_ye_fa_dep_entries,
+                with_additions,
+            )
+            from accounts.period import default_period_for_year
+
+        for code, name, atype, bal in DEP_LEDGER_EXTRAS:
+            self.ensure_ledger_account(code, name, atype, bal)
+
+        adds = self.capital_purchase_additions_by_ledger(year)
+        figures = with_additions(
+            YE_2024_FA_BASE,
+            equipment_additions=adds.get("1500", 0.0),
+            motor_additions=adds.get("1510", 0.0),
+            buildings_additions=adds.get("1530", 0.0),
+            land_additions=adds.get("1520", 0.0),
+        )
+
+        def _dep(cls: FaClassOpen, charge: float) -> FaClassOpen:
+            return FaClassOpen(
+                label=cls.label,
+                cost_code=cls.cost_code,
+                accum_code=cls.accum_code,
+                open_cost=cls.open_cost,
+                open_accum=cls.open_accum,
+                dep_charge=charge,
+                dep_expense_code=cls.dep_expense_code,
+                additions=cls.additions,
+                disposals_cost=cls.disposals_cost,
+                disposals_accum=cls.disposals_accum,
+            )
+
+        figures = Ye2024FaFigures(
+            land=figures.land,
+            buildings=_dep(figures.buildings, buildings_dep),
+            equipment=_dep(figures.equipment, equipment_dep),
+            motor=_dep(figures.motor, motor_dep),
+        )
+
+        period_id = self.ensure_accounting_period(year)
+        period = default_period_for_year(year)
+        entries = build_ye_fa_dep_entries(year, figures, period=period)
+
+        cur = self.conn.cursor()
+        try:
+            cur.execute("BEGIN;")
+            cur.execute(
+                """
+                DELETE FROM journal_lines WHERE journal_entry_id IN (
+                    SELECT id FROM journal_entries
+                    WHERE period_id = ?
+                      AND source_transaction_uuid LIKE ?
+                )
+                """,
+                (period_id, f"{YE_FA_SOURCE_PREFIX}%"),
+            )
+            cur.execute(
+                """
+                DELETE FROM journal_entries
+                WHERE period_id = ?
+                  AND source_transaction_uuid LIKE ?
+                """,
+                (period_id, f"{YE_FA_SOURCE_PREFIX}%"),
+            )
+            now = _utcnow()
+            for entry in entries:
+                cur.execute(
+                    """
+                    INSERT INTO journal_entries (
+                        entry_uuid, period_id, entry_date, narration,
+                        source_transaction_uuid, status, review_required,
+                        created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        entry.entry_uuid,
+                        period_id,
+                        entry.entry_date,
+                        entry.narration,
+                        entry.source_transaction_uuid,
+                        entry.status,
+                        1 if entry.review_required else 0,
+                        now,
+                        now,
+                    ),
+                )
+                entry_id = int(cur.lastrowid)
+                for i, line in enumerate(entry.lines, start=1):
+                    cur.execute(
+                        """
+                        INSERT INTO journal_lines (
+                            journal_entry_id, line_no, account_code,
+                            debit_cents, credit_cents, memo
+                        ) VALUES (?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            entry_id,
+                            i,
+                            line.account_code,
+                            line.debit_cents,
+                            line.credit_cents,
+                            line.memo,
+                        ),
+                    )
+            self.conn.commit()
+        except Exception:
+            self.conn.rollback()
+            raise
+
+        return {
+            "period_id": period_id,
+            "posted": len(entries),
+            "equipment_additions": figures.equipment.additions,
+            "motor_additions": figures.motor.additions,
+            "equipment_dep": equipment_dep,
+            "motor_dep": motor_dep,
+            "buildings_dep": buildings_dep,
+        }
 
     def count_journals(self, year: int) -> int:
         period = self.conn.execute(
@@ -807,6 +1106,45 @@ class SQLiteWriter:
             "credit_cents": credits,
             "balanced": debits == credits,
         }
+
+    def load_opening_balances(self, year: int) -> List[dict]:
+        """
+        Return opening_balances for ``year`` joined to ledger names.
+
+        Each row: account_code, account_name, debit_cents, credit_cents, notes.
+        Empty list if the period or openings are missing.
+        """
+        try:
+            from .accounts.period import default_period_for_year
+        except (ImportError, ModuleNotFoundError):
+            from accounts.period import default_period_for_year
+
+        period = default_period_for_year(year)
+        cur = self.conn.cursor()
+        prow = cur.execute(
+            "SELECT id FROM accounting_periods WHERE label = ?",
+            (period.label,),
+        ).fetchone()
+        if not prow:
+            return []
+        period_id = int(prow["id"])
+        rows = cur.execute(
+            """
+            SELECT
+                o.account_code AS account_code,
+                COALESCE(la.account_name, '') AS account_name,
+                o.debit_cents AS debit_cents,
+                o.credit_cents AS credit_cents,
+                COALESCE(o.notes, '') AS notes
+            FROM opening_balances o
+            LEFT JOIN ledger_accounts la
+                ON la.account_code = o.account_code
+            WHERE o.period_id = ?
+            ORDER BY o.account_code
+            """,
+            (period_id,),
+        ).fetchall()
+        return [dict(r) for r in rows]
 
     def close(self) -> None:
         self.conn.close()

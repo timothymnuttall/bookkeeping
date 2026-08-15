@@ -64,6 +64,21 @@ python3 bookkeeping/main.py \
 python3 bookkeeping/main.py \
   --config 2024/collateral/bookkeepingColumns.yaml \
   --year 2024 --unlock-year
+
+# Export accounts pack from SQLite (Milestones + Opening_TB + Stock_YE)
+python3 bookkeeping/main.py \
+  --config 2024/collateral/bookkeepingColumns.yaml \
+  --year 2024 --export-accounts
+
+# Post DRAFT YE stock movement journals (farming + HIT)
+python3 bookkeeping/main.py \
+  --config 2024/collateral/bookkeepingColumns.yaml \
+  --year 2024 --post-stock-journals
+
+# Post DRAFT YE FA depreciation (provisional YE 2023 rates)
+python3 bookkeeping/main.py \
+  --config 2024/collateral/bookkeepingColumns.yaml \
+  --year 2024 --post-fa-journals
 ```
 
 Optional: `--debug`, `--review-report`, `--locked-only` (with `--post-journals`),

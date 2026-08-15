@@ -5,7 +5,7 @@ Update this file as each sprint step lands.
 
 **Branch:** `sprint1-transaction-model` (from `root`)  
 **Repo:** `/home/tim/development/accounts/bookkeeping`  
-**Last updated:** 2026-08-11
+**Last updated:** 2026-08-15
 
 ---
 
@@ -354,6 +354,42 @@ Opening/closing stock from `Closing Stock Schedule 31.12.2025.ods`: **BS total =
 Training / activity notes on the schedule are **narrative only** — ignore for value; do not derive a separate HIT stock line from them.
 
 ---
+
+### 2026-08-15 — M4 FA register + provisional depreciation
+
+- Additions from bank `CAPITAL_PURCHASE` (already in cash journals): equipment **€33,925.80**, motor **€6,118.99**.
+- `--post-fa-journals` posts DRAFT dep only (sources `ye-fa:…`, `review_required`): equipment **€208**, motor **€563**, buildings **€0** (YE 2023 provisional rates).
+- `Accounts_2024.ods` tab **FA_register**; Milestones M4 marked done (provisional).
+
+### 2026-08-15 — M3 YE stock journals + schedule footer fix
+
+- Stock reader takes **largest positive** amount in trailing blank footer block (total above YoY delta). Live schedule: 2023 **€138,727**, 2024 **€99,707**.
+- `--post-stock-journals` posts DRAFT YE movements (sources `ye-stock:…`); cash `--post-journals` no longer deletes them.
+- 2024 figures: farming **138,727 → 99,707** (−39,020); HIT **25,000 → 22,841.20** (−2,158.80) via ledger **5100**.
+- `Accounts_2024.ods` gains **Stock_YE** tab; Milestones M3 marked done (draft).
+
+```bash
+python3 bookkeeping/main.py --config 2024/collateral/bookkeepingColumns.yaml \
+  --year 2024 --post-stock-journals
+python3 bookkeeping/main.py --config 2024/collateral/bookkeepingColumns.yaml \
+  --year 2024 --export-accounts
+```
+
+### 2026-08-15 — Accounts ODS export (`--export-accounts`)
+
+CLI dumps SQLite `opening_balances` to `YYYY/output/Accounts_{year}.ods`:
+- tab **Milestones** (M1–M8 checklist)
+- tab **Opening_TB** (YE 2023 TB as 1 Jan openings)
+
+```bash
+cd /home/tim/development/accounts
+python3 bookkeeping/main.py \
+  --config 2024/collateral/bookkeepingColumns.yaml \
+  --year 2024 --export-accounts
+```
+
+Also: `SQLiteWriter.load_opening_balances`, `accounts/accounts_ods.py`, `test_accounts_ods.py`.  
+Cash incomings/outgoings remain the M1 view; this workbook is the accounts-layer view.
 
 ### 2026-08-14 — `--lock-year` / `--unlock-year` CLI
 

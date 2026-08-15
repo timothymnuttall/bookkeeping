@@ -26,7 +26,10 @@ Cash bookkeeping (bank PDFs → classified transactions → ODS) is in place for
 | “In training” notes on stock schedule | **Narrative/status only** — no valuation effect |
 | Opening stock (horse farming) at 1 Jan 2024 | **Trial Balance figure €138,727** (not the schedule footer €83,060) |
 | Opening HIT stock | **TB €25,000** (separate BS line on TB) |
-| Do not invent | Missing YE figures; private-use %; FA from bank narrative alone |
+| Closing farming stock 31 Dec 2024 | **€99,707** (schedule sheet 2024 lower-of) |
+| Closing HIT stock 31 Dec 2024 | **€22,841.20** (sum of training fees: Foley + Monfort + Murphy) |
+| 2024 FA depreciation | **Provisional YE 2023 charges** — equip €208, motor €563, buildings €0 (flagged review) |
+| Do not invent | Missing YE figures; private-use %; FA disposals without evidence |
 
 ---
 
@@ -70,18 +73,23 @@ Cash bookkeeping (bank PDFs → classified transactions → ODS) is in place for
 | Bank PDFs + Sprint 1 classification rules | In `2024/collateral/` |
 | SQLite transactions for 2024 | Generated via `bookkeeping/main.py` |
 | Outgoings / incomings ODS | Generating correctly |
+| **Accounts pack ODS** | `2024/output/Accounts_2024.ods` — **Milestones**, **Opening_TB**, **Stock_YE**, **FA_register** |
 | Review CSV | `2024/output/review_items_2024.csv` |
 | Classification lock (`LOCKED`) | Still to complete for accounts posting preference |
 
 **Classification fix (2026-08-14):** sale of fencing (Niall O'Neill, €400) → **Other Income / ledger 4200** (was `customers` with blank ledger).
+
+**Closing stock / HIT (2026-08-15):** farming close **€99,707**; HIT close **€22,841.20**. YE stock journals DRAFT (−€39,020 / −€2,158.80).
+
+**FA (2026-08-15):** additions from CAPITAL_PURCHASE (equip €33,925.80, motor €6,118.99). Provisional dep @ YE 2023 rates: equip **€208**, motor **€563**, buildings **€0** (DRAFT, flagged for review). No disposals booked.
 
 ---
 
 ## 5. Not yet done (for file-ready 2024)
 
 - Year-end 2024 debtors, creditors/accruals, loan balances (or explicit waivers)
-- YE stock movement journals (open TB stock → sheet **2024** closing; confirm closing stock figure source: TB vs schedule)
-- Fixed asset additions/disposals / depreciation for 2024
+- ~~YE stock movement journals~~ — posted DRAFT 2026-08-15 (farming + HIT)
+- ~~Fixed asset additions/disposals / depreciation for 2024~~ — register + provisional dep DRAFT 2026-08-15 (confirm rates; disposals still none)
 - Formal capital introduced / drawings schedule beyond bank classifications
 - Non-bank / personally paid business transactions (if any)
 - Draft P&L / BS / closing TB pack for sign-off
@@ -98,6 +106,7 @@ Cash bookkeeping (bank PDFs → classified transactions → ODS) is in place for
 | BS lead schedules (supporting) | `2024/collateral/Balance Sheet Lead Schedules.xlsx` (and/or 2025 copy) |
 | 2023 tax submission (C/F notes) | `2024/collateral/Income Tax Submission 2023.xlsx.ods` |
 | 2022 signed accounts (heading template only) | `2022/output/Accounts to Bank Year Ended 31 December 2022.xlsx` |
+| Accounts pack (milestones + Opening TB) | `2024/output/Accounts_2024.ods` (`--export-accounts`) |
 | Living progress log | `bookkeeping/docs/PHASE2_PROGRESS.md` |
 | 2024 inputs checklist | `bookkeeping/docs/INPUTS_INVENTORY_2024.md` |
 | Prerequisites / decisions | `bookkeeping/docs/accounts_period_prereqs.md` |
