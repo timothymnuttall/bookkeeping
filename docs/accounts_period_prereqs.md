@@ -96,15 +96,16 @@ After file-ready year accounts (2024 first).
 4. Stock: `Closing Stock Schedule 31.12.2025.ods`; for 2024 use sheets **2023**/**2024**; **lower of cost and NRV**; training notes ignored for value.
 5. Flag missing inputs until supplied or waived.
 6. Do **not** invent FA register from bank narratives alone.
-7. Completing 2024 close is the path to 2025 openings.
-8. **Docs habit (locked):** when accounts work lands, update in the same pass — [`PHASE2_PROGRESS.md`](PHASE2_PROGRESS.md) (changelog), [`CLASS_DIAGRAM.md`](CLASS_DIAGRAM.md) if types/modules change, and [`ACCOUNTANT_REVIEW_2024.md`](ACCOUNTANT_REVIEW_2024.md) with workings the accountant can follow.
+7. Completing 2024 close is the path to 2025 openings — **implemented** (`--post-closing-journals` + `--roll-forward-openings`; DRAFT until accountant sign-off).
+8. **Docs habit (locked):** when accounts work lands, update in the same pass — [`PHASE2_PROGRESS.md`](PHASE2_PROGRESS.md) (changelog), [`CLASS_DIAGRAM.md`](CLASS_DIAGRAM.md) if types/modules change, [`ACCOUNTANT_REVIEW_2024.md`](ACCOUNTANT_REVIEW_2024.md), and [`HOW_TO_GENERATE_ACCOUNTS.md`](HOW_TO_GENERATE_ACCOUNTS.md).
 
 ---
 
 ## 7. Immediate follow-ups (human)
 
-1. Confirm plug policy for missing YE 2023 opening lines (bank, loans, capital) — or supply figures.
-2. Gather or waive YE **2024** debtors, creditors, loan balances.
-3. Ingest / LOCK 2024 cash in SQLite.
-4. Confirm FA roll-forward from YE 2023 leads + 2024 bank capital.
-5. After 2024 draft close: open 2025 from that TB.
+1. ~~Confirm plug policy for missing YE 2023 opening lines~~ — superseded by YE 2023 TB import for 2024.
+2. ~~Gather YE 2024 debtors, creditors, loan balances~~ — DRAFT figures locked; **confirm with accountant**.
+3. Ingest / LOCK 2024 cash in SQLite (optional hygiene).
+4. Confirm FA rates / disposals; farm sale / CGT journals.
+5. ~~After 2024 draft close: open 2025 from that TB~~ — roll-forward done (DRAFT); re-run after 2024 changes.
+6. Lock YE 2025 stock/FA/BS leads and generalize post helpers for 2025 pack.

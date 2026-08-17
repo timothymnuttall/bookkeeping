@@ -5,9 +5,10 @@ transactions in **SQLite**, cash-layer **ODS** workbooks, and (Stage 1 scaffoldi
 draft **cash journals**. Longer-term goal: Irish Form 11 for a farm sole trader
 (thoroughbred breeding / farming), accrual basis.
 
-**Status (2026-08):** cash layer is live (parse → SQLite → ODS). Stage 1 journal
-scaffolding exists. **First accounts year to build: 2024** (open from YE 2023
-leads + stock); completing 2024 supplies openings for 2025. See
+**Status (2026-08):** cash layer is live (parse → SQLite → ODS). Stage 1 accounts
+pack for **2024** is draft-complete (M1–M7 + Losses_CF). YE close and **2025
+openings** roll-forward are implemented. Form 11 (M8) later. See
+[`docs/HOW_TO_GENERATE_ACCOUNTS.md`](docs/HOW_TO_GENERATE_ACCOUNTS.md) and
 [`docs/INPUTS_INVENTORY_2024.md`](docs/INPUTS_INVENTORY_2024.md).
 
 **Runbook:** [`docs/HOW_TO_GENERATE_ACCOUNTS.md`](docs/HOW_TO_GENERATE_ACCOUNTS.md)
@@ -87,6 +88,14 @@ python3 bookkeeping/main.py \
 python3 bookkeeping/main.py \
   --config 2024/collateral/bookkeepingColumns.yaml \
   --year 2024 --post-bs-leads-journals
+
+# YE close P&L/drawings → capital, then roll openings to next year
+python3 bookkeeping/main.py \
+  --config 2024/collateral/bookkeepingColumns.yaml \
+  --year 2024 --post-closing-journals
+python3 bookkeeping/main.py \
+  --config 2024/collateral/bookkeepingColumns.yaml \
+  --year 2024 --roll-forward-openings --to-year 2025
 ```
 
 Optional: `--debug`, `--review-report`, `--locked-only` (with `--post-journals`),
@@ -164,9 +173,11 @@ Legacy / unused in the main path: `ods_writer_old_ver2.py`, `ods_writer_working.
 
 ## Current gate
 
-Build **2024** accounts next. Openings = YE 2023 BS leads + stock sheet 2023
-(lower of cost/NRV), with an explicit plug/waiver for bank/loans/capital if those
-lines stay missing. 2024 close → 2025 openings.
+**2024** draft pack is ready for accountant review (`Accounts_2024.ods`).  
+Openings for **2025** are rolled from the draft 2024 close (re-run after journal
+changes). Next: tidy suspense/loan coding + sale/CGT; then YE 2025 figures and
+generalized stock/FA/BS helpers; Form 11 later.
 
-See [docs/INPUTS_INVENTORY_2024.md](docs/INPUTS_INVENTORY_2024.md) and
+See [docs/HOW_TO_GENERATE_ACCOUNTS.md](docs/HOW_TO_GENERATE_ACCOUNTS.md),
+[docs/INPUTS_INVENTORY_2024.md](docs/INPUTS_INVENTORY_2024.md), and
 [docs/accounts_period_prereqs.md](docs/accounts_period_prereqs.md).

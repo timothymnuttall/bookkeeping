@@ -5,7 +5,7 @@ Update this file as each sprint step lands.
 
 **Branch:** `sprint1-transaction-model` (from `root`)  
 **Repo:** `/home/tim/development/accounts/bookkeeping`  
-**Last updated:** 2026-08-15
+**Last updated:** 2026-08-17
 
 ---
 
@@ -355,10 +355,31 @@ Training / activity notes on the schedule are **narrative only** — ignore for 
 
 ---
 
+### 2026-08-17 — Documentation pass (close / roll-forward / runbook)
+
+Refreshed runbook and cross-links: `HOW_TO_GENERATE_ACCOUNTS.md`, accountant review,
+inputs inventories 2024/2025, prereqs, Stage 1 plan, flow + class diagrams, README.
+Reflects YE close + 2025 openings as implemented (DRAFT).
+
+### 2026-08-17 — YE close + roll-forward openings
+
+`--post-closing-journals` clears income/COS/expense (+ drawings) into capital (`ye-close:…`).  
+`--roll-forward-openings --to-year 2025` loads balanced `opening_balances` for 2025 from the post-close BS  
+(working DB: DR=CR **€538,698.24**, capital **€437,008.50**).  
+Export P&L still uses pre-close TB so the farm result remains visible.  
+Runbook: [`HOW_TO_GENERATE_ACCOUNTS.md`](HOW_TO_GENERATE_ACCOUNTS.md).
+
+```bash
+python3 -m bookkeeping.main --config ./2024/collateral/bookkeepingColumns.yaml \
+  --year 2024 --post-closing-journals
+python3 -m bookkeeping.main --config ./2024/collateral/bookkeepingColumns.yaml \
+  --year 2024 --roll-forward-openings --to-year 2025
+```
+
 ### 2026-08-17 — Docs: runbook + YE TB persistence note
 
 [`HOW_TO_GENERATE_ACCOUNTS.md`](HOW_TO_GENERATE_ACCOUNTS.md): full CLI runbook for cash + accounts pack.  
-Clarifies: closing TB is **computed** (not a SQLite table); 2025 openings not loaded yet.
+Clarifies: closing TB is **computed** (not a SQLite table); 2025 openings come from roll-forward after YE close.
 
 ### 2026-08-16 — Losses_CF working note tab
 

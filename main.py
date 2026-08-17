@@ -27,6 +27,10 @@ YE FA depreciation journals (provisional rates):
 
 YE BS leads (debtors / creditors / loans):
   --post-bs-leads-journals
+
+YE closing (P&L + drawings → capital) and roll-forward openings:
+  --post-closing-journals
+  --roll-forward-openings [--to-year YYYY]
 """
 
 from __future__ import annotations
@@ -206,6 +210,28 @@ def main() -> None:
             "(debtors / accruals / business loans)"
         ),
     )
+    ap.add_argument(
+        "--post-closing-journals",
+        action="store_true",
+        help=(
+            "Post DRAFT YE closing journals for --year "
+            "(clear P&L + drawings into capital 3000)"
+        ),
+    )
+    ap.add_argument(
+        "--roll-forward-openings",
+        action="store_true",
+        help=(
+            "Replace opening_balances for --to-year from closing BS of --year "
+            "(run --post-closing-journals on --year first)"
+        ),
+    )
+    ap.add_argument(
+        "--to-year",
+        type=int,
+        default=None,
+        help="Target year for --roll-forward-openings (default: --year + 1)",
+    )
     args = ap.parse_args()
 
     if args.regen_from_db and args.ods_from_memory:
@@ -214,6 +240,44 @@ def main() -> None:
     parser = Parser(config_path=args.config, debug=args.debug)
     output_path = parser.get_output_path()
     writer = ODSWriter(output_dir=output_path, debug=args.debug)
+
+    if args.roll_forward_openings:
+        to_year = args.to_year if args.to_year is not None else args.year + 1
+        db_path = _require_db_path(parser)
+        store = SQLiteWriter(db_path, debug=args.debug)
+        try:
+            stats = store.roll_forward_openings(args.year, to_year)
+            bal = "balanced" if stats["balanced"] else "OUT OF BALANCE"
+            print(
+                f"➡️  Roll-forward openings {args.year} → {to_year}: "
+                f"rows={stats['rows']} "
+                f"DR={stats['debit_euros']:,.2f} CR={stats['credit_euros']:,.2f} "
+                f"{bal}"
+            )
+        except ValueError as exc:
+            raise SystemExit(f"--roll-forward-openings failed: {exc}") from exc
+        finally:
+            store.close()
+        return
+
+    if args.post_closing_journals:
+        db_path = _require_db_path(parser)
+        store = SQLiteWriter(db_path, debug=args.debug)
+        try:
+            stats = store.post_ye_closing_journals(args.year)
+            print(
+                f"📕 YE closing journals for {args.year}: posted={stats['posted']} "
+                f"pnl_cleared={stats['pnl_cleared']} "
+                f"include_drawings={stats['include_drawings']} "
+                f"(DRAFT; review_required)"
+            )
+            if stats["leftover_accounts"]:
+                print(
+                    f"   leftover (not cleared): {', '.join(stats['leftover_accounts'])}"
+                )
+        finally:
+            store.close()
+        return
 
     if args.post_bs_leads_journals:
         if args.year != 2024:

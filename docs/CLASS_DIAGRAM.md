@@ -1,6 +1,6 @@
 # Full class diagram
 
-Complete inventory of **production** types developed so far (as of 2026-08-13).  
+Complete inventory of **production** types developed so far (as of 2026-08-17).  
 Test classes (`test_*.py`) are omitted. Debit/credit live on **journals**, not on `Transaction`.
 
 For runtime paths see [`FLOW_DIAGRAM.md`](FLOW_DIAGRAM.md). For tables see [`DB_SCHEMA.md`](DB_SCHEMA.md).
@@ -38,6 +38,7 @@ For runtime paths see [`FLOW_DIAGRAM.md`](FLOW_DIAGRAM.md). For tables see [`DB_
 | `accounts/bs_leads_journals.py` | `Ye2024BsLeads` | YE debtors / accruals / loan clears |
 | `accounts/trial_balance.py` | `TrialBalance` / `TrialBalanceLine` | Draft TB from openings + journals |
 | `accounts/financial_statements.py` | `ProfitAndLoss` / `BalanceSheet` | Draft P&L + BS from Draft_TB |
+| `accounts/closing_journals.py` | *(functions)* | YE close P&L/drawings → capital; BS roll-forward |
 | `accounts/accounts_ods.py` | *(functions)* | Export `Accounts_{year}.ods` |
 | `mapping_manager.py` | `PostingRule` | **Legacy** ODS column posting rule |
 | | `MappingManager` | **Legacy** map CSV helper (not on main path) |
@@ -396,6 +397,7 @@ flowchart LR
         bs_leads_journals[bs_leads_journals.py]
         trial_balance[trial_balance.py]
         financial_statements[financial_statements.py]
+        closing_journals[closing_journals.py]
     end
 
     main --> Parser
@@ -414,8 +416,10 @@ flowchart LR
     stock_journals --> JournalEntry
     fa_journals --> JournalEntry
     bs_leads_journals --> JournalEntry
+    closing_journals --> JournalEntry
     trial_balance --> OpeningBalanceLine
     financial_statements --> trial_balance
+    closing_journals --> trial_balance
     JournalPoster --> BookkeepingToLedgerMapper
     JournalPoster --> JournalEntry
     JournalEntry --> JournalLine
@@ -444,6 +448,7 @@ UNREVIEWED → AUTO_CLASSIFIED → REVIEWED → LOCKED
 
 - **Frozen:** do not casually add fields to `Transaction` — see [`TRANSACTION_MODEL_FROZEN.md`](TRANSACTION_MODEL_FROZEN.md).
 - **No DR/CR on bank rows:** `BookkeepingToLedgerMapper` / `JournalLine` own debit and credit.
-- **`opening_balances`:** persisted via `OpeningBalanceLine` + `SQLiteWriter.replace_opening_balances`. Preferred source for 2024: YE 2023 Trial Balance (`build_2024_openings_from_tb`).
-- **`provisional_inputs`:** table created by import scripts; no dedicated class.
+- **`opening_balances`:** persisted via `OpeningBalanceLine` + `SQLiteWriter.replace_opening_balances`. Preferred source for 2024: YE 2023 Trial Balance (`build_2024_openings_from_tb`). Next year: `--roll-forward-openings` after `--post-closing-journals`.
+- **`provisional_inputs`:** table created by import scripts; no dedicated class. Feeds Losses_CF.
 - **Stock schedule:** `lower_of_cost_nrv_total` reads ODS; 2024 *opening stock farming* figure comes from the TB (€138,727), not the schedule footer.
+- **Runbook:** [`HOW_TO_GENERATE_ACCOUNTS.md`](HOW_TO_GENERATE_ACCOUNTS.md).

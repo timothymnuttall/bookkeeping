@@ -1,7 +1,8 @@
 # Stage 1 accounts — implementation plan
 
-**Status:** Slice A (journal scaffolding) **implemented** 2026-08-11.  
-**Pivot (2026-08-13):** first file-ready year = **2024** (open from YE 2023 leads + stock); 2025 openings come from 2024 close.  
+**Status:** Slice A–B largely **implemented** for **2024** draft (journals, openings, YE stock/FA/BS, Draft_TB, P&L/BS, Losses_CF, YE close + 2025 openings roll-forward) as of 2026-08-17.  
+**Pivot (2026-08-13):** first file-ready year = **2024** (open from YE 2023 TB + stock); 2025 openings come from 2024 close.  
+**Runbook:** [`HOW_TO_GENERATE_ACCOUNTS.md`](HOW_TO_GENERATE_ACCOUNTS.md).  
 **Refs:** [`INPUTS_INVENTORY_2024.md`](INPUTS_INVENTORY_2024.md), [`INPUTS_INVENTORY_2025.md`](INPUTS_INVENTORY_2025.md), [`accounts_period_prereqs.md`](accounts_period_prereqs.md), [`PHASE2_PROGRESS.md`](PHASE2_PROGRESS.md).
 
 ---
@@ -19,11 +20,13 @@ BookkeepingToLedgerMapper (classification / ledger_account)
         ↓
 JournalEntry + JournalLine (debit/credit cents)
         ↓
-TrialBalance (may not balance until openings)
-        ↓  (later, when inputs Ready)
-P&L / BalanceSheet / Stock / FA schedules
+TrialBalance (openings + journals; YE close optional)
         ↓
-Tax / Form 11 (Stage 2–3)
+P&L / BalanceSheet / Stock / FA schedules  →  Accounts_YYYY.ods
+        ↓
+YE close → roll-forward openings (next year)
+        ↓
+Tax / Form 11 (Stage 2–3 / M8)
 ```
 
 ---

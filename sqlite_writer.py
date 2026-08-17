@@ -17,7 +17,7 @@ import sqlite3
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
 
 try:
     from .sqlite_schema import (
@@ -1075,7 +1075,9 @@ class SQLiteWriter:
             "loans_cleared": True,
         }
 
-    def load_period_journal_movements(self, year: int) -> List[dict]:
+    def load_period_journal_movements(
+        self, year: int, *, exclude_source_prefixes: Optional[Sequence[str]] = None
+    ) -> List[dict]:
         """Sum journal_lines for the period by account_code."""
         try:
             from .accounts.period import default_period_for_year
@@ -1089,8 +1091,7 @@ class SQLiteWriter:
         ).fetchone()
         if not prow:
             return []
-        rows = self.conn.execute(
-            """
+        sql = """
             SELECT
                 jl.account_code AS account_code,
                 COALESCE(la.account_name, '') AS account_name,
@@ -1100,22 +1101,28 @@ class SQLiteWriter:
             JOIN journal_entries je ON je.id = jl.journal_entry_id
             LEFT JOIN ledger_accounts la ON la.account_code = jl.account_code
             WHERE je.period_id = ?
-            GROUP BY jl.account_code
-            ORDER BY jl.account_code
-            """,
-            (int(prow["id"]),),
-        ).fetchall()
+        """
+        params: List[Any] = [int(prow["id"])]
+        for prefix in exclude_source_prefixes or ():
+            sql += " AND je.source_transaction_uuid NOT LIKE ?"
+            params.append(f"{prefix}%")
+        sql += " GROUP BY jl.account_code ORDER BY jl.account_code"
+        rows = self.conn.execute(sql, params).fetchall()
         return [dict(r) for r in rows]
 
-    def build_draft_trial_balance(self, year: int):
-        """Openings + all period journals → draft TrialBalance."""
+    def build_draft_trial_balance(
+        self, year: int, *, exclude_source_prefixes: Optional[Sequence[str]] = None
+    ):
+        """Openings + period journals → draft TrialBalance."""
         try:
             from .accounts.trial_balance import build_trial_balance_from_maps
         except (ImportError, ModuleNotFoundError):
             from accounts.trial_balance import build_trial_balance_from_maps
 
         openings = self.load_opening_balances(year)
-        movements = self.load_period_journal_movements(year)
+        movements = self.load_period_journal_movements(
+            year, exclude_source_prefixes=exclude_source_prefixes
+        )
         return build_trial_balance_from_maps(
             year, openings=openings, movements=movements
         )
@@ -1135,15 +1142,42 @@ class SQLiteWriter:
         }
 
     def build_draft_financial_statements(self, year: int):
-        """Draft P&L + BS from Draft_TB + ledger account types."""
-        try:
-            from .accounts.financial_statements import build_financial_statements
-        except (ImportError, ModuleNotFoundError):
-            from accounts.financial_statements import build_financial_statements
+        """
+        Draft P&L + BS from Draft_TB + ledger account types.
 
-        tb = self.build_draft_trial_balance(year)
+        P&L uses TB **excluding** ``ye-close:`` journals (so income/expense still
+        show after year-end close). Balance sheet uses the full post-close TB.
+        """
+        try:
+            from .accounts.closing_journals import YE_CLOSE_SOURCE_PREFIX
+            from .accounts.financial_statements import (
+                build_balance_sheet,
+                build_profit_and_loss,
+                FinancialStatements,
+            )
+        except (ImportError, ModuleNotFoundError):
+            from accounts.closing_journals import YE_CLOSE_SOURCE_PREFIX
+            from accounts.financial_statements import (
+                build_balance_sheet,
+                build_profit_and_loss,
+                FinancialStatements,
+            )
+
         types = self.load_ledger_account_types()
-        return build_financial_statements(tb, account_types=types)
+        tb_pre = self.build_draft_trial_balance(
+            year, exclude_source_prefixes=(YE_CLOSE_SOURCE_PREFIX,)
+        )
+        tb_post = self.build_draft_trial_balance(year)
+        pnl = build_profit_and_loss(tb_pre, types)
+        bs = build_balance_sheet(
+            tb_post,
+            farm_net_euros=pnl.farm_net_euros,
+            account_types=types,
+            capital_bridge_tb=tb_pre,
+        )
+        return FinancialStatements(
+            year=year, profit_and_loss=pnl, balance_sheet=bs
+        )
 
     def load_provisional_amount(
         self, year: int, input_kind: str, reference: Optional[str] = None
@@ -1277,6 +1311,176 @@ class SQLiteWriter:
             employment_euros=emp_euros,
             tax_loss_source=src,
         )
+
+    def post_ye_closing_journals(
+        self, year: int, *, include_drawings: bool = True
+    ) -> dict:
+        """
+        Replace YE closing journals (P&L → capital, optionally drawings → capital).
+
+        Sources ``ye-close:{year}:…``. Rebuilds from TB after deleting prior closes
+        so re-runs are idempotent.
+        """
+        try:
+            from .accounts.closing_journals import (
+                YE_CLOSE_SOURCE_PREFIX,
+                build_closing_entries,
+            )
+            from .accounts.period import default_period_for_year
+        except (ImportError, ModuleNotFoundError):
+            from accounts.closing_journals import (
+                YE_CLOSE_SOURCE_PREFIX,
+                build_closing_entries,
+            )
+            from accounts.period import default_period_for_year
+
+        period_id = self.ensure_accounting_period(year)
+        cur = self.conn.cursor()
+        try:
+            cur.execute("BEGIN;")
+            cur.execute(
+                """
+                DELETE FROM journal_lines WHERE journal_entry_id IN (
+                    SELECT id FROM journal_entries
+                    WHERE period_id = ?
+                      AND source_transaction_uuid LIKE ?
+                )
+                """,
+                (period_id, f"{YE_CLOSE_SOURCE_PREFIX}%"),
+            )
+            cur.execute(
+                """
+                DELETE FROM journal_entries
+                WHERE period_id = ?
+                  AND source_transaction_uuid LIKE ?
+                """,
+                (period_id, f"{YE_CLOSE_SOURCE_PREFIX}%"),
+            )
+            self.conn.commit()
+        except Exception:
+            self.conn.rollback()
+            raise
+
+        # TB now excludes prior closing journals
+        tb = self.build_draft_trial_balance(year)
+        types = self.load_ledger_account_types()
+        entries = build_closing_entries(
+            year,
+            tb,
+            types,
+            include_drawings=include_drawings,
+            period=default_period_for_year(year),
+        )
+
+        cur = self.conn.cursor()
+        try:
+            cur.execute("BEGIN;")
+            now = _utcnow()
+            for entry in entries:
+                cur.execute(
+                    """
+                    INSERT INTO journal_entries (
+                        entry_uuid, period_id, entry_date, narration,
+                        source_transaction_uuid, status, review_required,
+                        created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        entry.entry_uuid,
+                        period_id,
+                        entry.entry_date,
+                        entry.narration,
+                        entry.source_transaction_uuid,
+                        entry.status,
+                        1 if entry.review_required else 0,
+                        now,
+                        now,
+                    ),
+                )
+                entry_id = int(cur.lastrowid)
+                for i, line in enumerate(entry.lines, start=1):
+                    cur.execute(
+                        """
+                        INSERT INTO journal_lines (
+                            journal_entry_id, line_no, account_code,
+                            debit_cents, credit_cents, memo
+                        ) VALUES (?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            entry_id,
+                            i,
+                            line.account_code,
+                            int(line.debit_cents or 0),
+                            int(line.credit_cents or 0),
+                            line.memo or None,
+                        ),
+                    )
+            self.conn.commit()
+        except Exception:
+            self.conn.rollback()
+            raise
+
+        tb_after = self.build_draft_trial_balance(year)
+        try:
+            from .accounts.closing_journals import accounts_to_close
+        except (ImportError, ModuleNotFoundError):
+            from accounts.closing_journals import accounts_to_close
+
+        leftovers = accounts_to_close(
+            tb_after, types, include_drawings=include_drawings
+        )
+        return {
+            "period_id": period_id,
+            "posted": len(entries),
+            "include_drawings": include_drawings,
+            "pnl_cleared": len(leftovers) == 0,
+            "leftover_accounts": [ln.account_code for ln, _, _ in leftovers],
+        }
+
+    def roll_forward_openings(
+        self, from_year: int, to_year: int, *, require_pnl_cleared: bool = True
+    ) -> dict:
+        """
+        Replace ``opening_balances`` for ``to_year`` from closing BS of ``from_year``.
+
+        Requires P&L/drawings cleared (post ``--post-closing-journals`` first)
+        unless ``require_pnl_cleared=False``.
+        """
+        try:
+            from .accounts.closing_journals import closing_bs_opening_lines
+            from .accounts.openings import totals
+        except (ImportError, ModuleNotFoundError):
+            from accounts.closing_journals import closing_bs_opening_lines
+            from accounts.openings import totals
+
+        if to_year != from_year + 1:
+            raise ValueError(
+                f"roll-forward expects consecutive years "
+                f"(from={from_year} to={to_year})"
+            )
+
+        tb = self.build_draft_trial_balance(from_year)
+        types = self.load_ledger_account_types()
+        lines = closing_bs_opening_lines(
+            tb,
+            types,
+            from_year=from_year,
+            require_pnl_cleared=require_pnl_cleared,
+        )
+        if not lines:
+            raise ValueError(
+                f"no BS closing balances to roll from {from_year} "
+                "(empty trial balance?)"
+            )
+        stats = self.replace_opening_balances(to_year, lines)
+        debits, credits = totals(lines)
+        return {
+            **stats,
+            "from_year": from_year,
+            "to_year": to_year,
+            "debit_euros": round(debits / 100.0, 2),
+            "credit_euros": round(credits / 100.0, 2),
+        }
 
     def count_journals(self, year: int) -> int:
         period = self.conn.execute(

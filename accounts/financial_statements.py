@@ -317,15 +317,22 @@ def build_balance_sheet(
     *,
     farm_net_euros: float,
     account_types: Optional[Dict[str, str]] = None,
+    capital_bridge_tb: Optional[TrialBalance] = None,
 ) -> BalanceSheet:
     """
     Balance sheet at year end from TB closings + capital bridge.
 
     Employment (4300) and drawings (3200) sit in Financed By, not assets.
     Farm P&L result is brought down from the P&L.
+
+    When YE closing journals have been posted, pass ``capital_bridge_tb`` as the
+    **pre-close** TB (exclude ``ye-close:``) so Financed By does not double-count
+    P&L already absorbed into capital 3000. Asset/liability lines still use ``tb``
+    (normally the post-close TB).
     """
     types = account_types or {}
-    by_code = {ln.account_code: ln for ln in tb.lines}
+    bridge_tb = capital_bridge_tb or tb
+    bridge_by = {ln.account_code: ln for ln in bridge_tb.lines}
 
     fixed: List[Tuple[TrialBalanceLine, int]] = []
     current: List[Tuple[TrialBalanceLine, int]] = []
@@ -448,10 +455,10 @@ def build_balance_sheet(
         )
     )
 
-    # --- Financed by / capital account ---
-    cap = by_code.get(CAPITAL_CODE)
-    drw = by_code.get(DRAWINGS_CODE)
-    emp = by_code.get(EMPLOYMENT_CODE)
+    # --- Financed by / capital account (prefer pre-close bridge TB) ---
+    cap = bridge_by.get(CAPITAL_CODE)
+    drw = bridge_by.get(DRAWINGS_CODE)
+    emp = bridge_by.get(EMPLOYMENT_CODE)
 
     opening_capital_cents = 0
     capital_introduced_cents = 0

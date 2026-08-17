@@ -12,6 +12,8 @@ PY=/home/tim/pdfenv/bin/python3   # or: PY=python3
 
 Config path is always the year folder’s YAML, e.g. `./2024/collateral/bookkeepingColumns.yaml`.
 
+**Status (2026-08-17):** 2024 draft pack (M1–M7 + Losses_CF) is regenerable. YE closing journals and **1 Jan 2025 openings** roll-forward are implemented and have been run on the working SQLite DB (re-run anytime; both are idempotent).
+
 ---
 
 ## What you get
@@ -22,6 +24,7 @@ Config path is always the year folder’s YAML, e.g. `./2024/collateral/bookkeep
 | **Review list** | `YYYY/output/review_items_YYYY.csv` | Rows needing classification attention |
 | **Journals** | SQLite `journal_entries` / `journal_lines` | Double-entry behind the accounts |
 | **Accounts pack** | `YYYY/output/Accounts_YYYY.ods` | Milestones, Opening_TB, Stock_YE, FA_register, BS_leads, Draft_TB, Profit_and_Loss, Balance_Sheet, Losses_CF |
+| **Next-year openings** | `opening_balances` for year+1 | After `--post-closing-journals` + `--roll-forward-openings` |
 
 Milestones **M1–M7** are the accounts-pack path. **M8 Form 11** is later.
 
@@ -48,19 +51,26 @@ SQLite transactions (+ rule sync)
 Cash incomings/outgoings ODS
         ↓  --post-journals
 Cash journals
-        ↓  --post-stock / --post-fa / --post-bs-leads  (YE adjustments)
-YE journals (sources ye-…)
+        ↓  --post-stock / --post-fa / --post-bs-leads
+YE adjustment journals (sources ye-stock / ye-fa / ye-bs)
         ↓  --export-accounts
-Accounts_YYYY.ods  (TB → P&L → BS → Losses_CF)
+Accounts_YYYY.ods  (Draft_TB → P&L → BS → Losses_CF)
+        ↓  --post-closing-journals
+P&L + drawings cleared into capital (sources ye-close)
+        ↓  --roll-forward-openings --to-year YYYY+1
+opening_balances for next year (BS only)
 ```
 
-Order matters: **cash journals before YE journals before export**. Re-running `--post-journals` keeps `ye-%` journals; it only rebuilds cash journals.
+**Order:** cash journals → YE adjustments → export (for review) → closing journals → roll-forward.  
+Re-running `--post-journals` keeps all `ye-%` journals (stock/fa/bs/close); it only rebuilds cash journals.
+
+**After close:** `--export-accounts` still shows farm P&L (built from journals **excluding** `ye-close:`). Draft_TB and Balance Sheet use the **post-close** position.
 
 ---
 
 ## A. Full runbook — 2024 (current working year)
 
-Use this to regenerate everything the accountant can review for **2024**.
+Use this to regenerate everything for **2024** (and refresh 2025 openings from that close).
 
 ### A0. One-time / rare imports
 
@@ -143,27 +153,51 @@ $PY -m bookkeeping.main --config "$CFG" --year 2024 --export-accounts
 | Stock_YE | Farming + HIT open/close/movement |
 | FA_register | Cost / accum / provisional dep |
 | BS_leads | Debtors / accruals / loans YE |
-| Draft_TB | Opening + period → closing by account |
-| Profit_and_Loss | Farm trading P&L (excl. employment 4300) |
+| Draft_TB | Opening + period → closing by account (post-close if closing journals posted) |
+| Profit_and_Loss | Farm trading P&L (excl. employment 4300; ignores `ye-close:`) |
 | Balance_Sheet | Assets / liabilities / capital bridge |
 | Losses_CF | Tax loss C/F + current-year farm loss (working note) |
 
-Re-run **only** `--export-accounts` after coding/journal changes if openings and YE journals are already posted.
+Send this pack for accountant review. Label **DRAFT** until sign-off.
 
-### A4b. Where the trial balances live (SQLite)
+### A5. Year-end close + roll-forward to 2025
+
+Clears the “P&L still open on the TB” wrinkle so next-year openings are BS-only.
+
+```bash
+# Clear income / COS / expense + drawings into capital 3000 (sources ye-close:…)
+$PY -m bookkeeping.main --config "$CFG" --year 2024 --post-closing-journals
+
+# Copy closing BS balances → opening_balances for 2025 (replaces any prior 2025 openings)
+$PY -m bookkeeping.main --config "$CFG" --year 2024 \
+  --roll-forward-openings --to-year 2025
+```
+
+**Checks after roll-forward:**
+
+- Closing journals: `pnl_cleared=True`
+- 2025 openings: balanced DR = CR (working DB: **€538,698.24**, capital CR **€437,008.50**)
+- Re-export 2024 if you want Draft_TB to show the post-close position:
+
+```bash
+$PY -m bookkeeping.main --config "$CFG" --year 2024 --export-accounts
+```
+
+If you change 2024 journals later, re-run **A3 → A4 → A5** (close + roll again) so 2025 openings stay in sync.
+
+### A6. Where the trial balances live (SQLite)
 
 | Balance | Stored in SQLite? | How you get it |
 | --- | --- | --- |
-| **1 Jan 2024 openings** | Yes — table `opening_balances` for period 2024 | `import_opening_balances_2024.py` (once); shown on Opening_TB |
-| **2024 journals** | Yes — `journal_entries` / `journal_lines` | `--post-journals` + YE post flags |
-| **31 Dec 2024 closing TB** | **No dedicated table** — computed from openings + journals | Draft_TB via `--export-accounts` / `build_draft_trial_balance` |
-| **1 Jan 2025 openings** | **Not yet** (0 rows) | After 2024 sign-off: roll closing BS (P&L closed into capital) into `opening_balances` for 2025 — helper not built yet |
+| **1 Jan 2024 openings** | Yes — `opening_balances` for 2024 | `import_opening_balances_2024.py` |
+| **2024 journals** | Yes — `journal_entries` / `journal_lines` | `--post-journals` + YE / close flags |
+| **31 Dec 2024 closing TB** | **No table** — computed | Draft_TB / `build_draft_trial_balance` |
+| **After `--post-closing-journals`** | P&L + drawings zeroed into **3000** | Same computed TB (post-close) |
+| **1 Jan 2025 openings** | Yes — after `--roll-forward-openings` | `opening_balances` for 2025 |
 
-Do **not** copy Draft_TB wholesale into 2025 openings while P&L accounts are still open on the TB.
+### A7. Minimal “refresh pack” (day-to-day)
 
-### A5. Minimal “refresh pack” (day-to-day)
-
-If bank data and YE journals are already good:
+If bank data and YE journals are already good and you only need the ODS:
 
 ```bash
 CFG=./2024/collateral/bookkeepingColumns.yaml
@@ -171,13 +205,16 @@ $PY -m bookkeeping.main --config "$CFG" --year 2024 --post-journals
 $PY -m bookkeeping.main --config "$CFG" --year 2024 --export-accounts
 ```
 
-(YE `ye-%` journals are preserved across `--post-journals`.)
+If openings for 2025 must stay aligned with that refresh:
+
+```bash
+$PY -m bookkeeping.main --config "$CFG" --year 2024 --post-closing-journals
+$PY -m bookkeeping.main --config "$CFG" --year 2024 --roll-forward-openings --to-year 2025
+```
 
 ---
 
 ## B. 2025 — what you can run today
-
-Cash layer is year-generic. Accounts YE helpers are **not** yet generalized.
 
 ### B1. Cash + journals (OK now)
 
@@ -191,17 +228,20 @@ $PY -m bookkeeping.main --config "$CFG" --year 2025 --post-journals
 # optional: --lock-year after review
 ```
 
-### B2. Full accounts pack (not ready yet)
+### B2. Openings (done via 2024 roll-forward)
 
-Blocked until:
+1 Jan 2025 openings come from **A5** above (not from a separate 2024 signed pack).  
+Re-run A5 whenever the 2024 draft close changes.
 
-1. **2024 closing TB** accepted → import as **1 Jan 2025 openings**.
-2. YE 2025 stock / FA / BS-lead figures locked (stock schedule artefact already exists under `2025/collateral/Closing Stock Schedule 31.12.2025.ods`).
-3. Code generalized: `--post-stock-journals`, `--post-fa-journals`, `--post-bs-leads-journals` currently refuse anything except `--year 2024`.
+### B3. Full 2025 accounts pack — still blocked
 
-Then the intended sequence mirrors A2–A4 with `--year 2025` and `CFG=./2025/collateral/…`.
+Need before M3–M7 for 2025:
 
-`--export-accounts --year 2025` will refuse or be empty without openings.
+1. YE 2025 stock / FA / BS-lead figures locked (stock schedule artefact exists under `2025/collateral/Closing Stock Schedule 31.12.2025.ods`).
+2. `--post-stock/fa/bs-leads-journals` generalized beyond hardcoded `YE_2024_*` (or new locked `YE_2025_*` figures).
+
+Then mirror A2–A4 / A5 with `--year 2025` and `CFG=./2025/collateral/…`.  
+`--export-accounts --year 2025` needs openings (now present) plus YE journals for a meaningful pack.
 
 ---
 
@@ -219,6 +259,9 @@ Then the intended sequence mirrors A2–A4 with `--year 2025` and `CFG=./2025/co
 | `--post-stock-journals` | YE stock movements (**2024 only** today) |
 | `--post-fa-journals` | YE depreciation (**2024 only** today) |
 | `--post-bs-leads-journals` | YE debtors/accruals/loans (**2024 only** today) |
+| `--post-closing-journals` | Clear P&L + drawings into capital (`ye-close:`) |
+| `--roll-forward-openings` | Closing BS of `--year` → openings for `--to-year` |
+| `--to-year` | Target year for roll-forward (default `--year + 1`) |
 | `--export-accounts` | Write `Accounts_YYYY.ods` |
 | `--debug` | Verbose logs |
 
@@ -229,9 +272,9 @@ Then the intended sequence mirrors A2–A4 with `--year 2025` and `CFG=./2025/co
 1. `2024/output/Accounts_2024.ods` — primary accounts-layer pack  
 2. `2024/output/bookkeeping_incomings_*.ods` + `bookkeeping_outgoings_*.ods` — cash detail  
 3. Optional: `2024/output/review_items_2024.csv`  
-4. Working note: [`docs/ACCOUNTANT_REVIEW_2024.md`](ACCOUNTANT_REVIEW_2024.md)
+4. Working note: [`ACCOUNTANT_REVIEW_2024.md`](ACCOUNTANT_REVIEW_2024.md)
 
-Label everything **DRAFT** until sign-off. Known open items (suspense, loan coding, farm sale/CGT) are listed on Milestones / BS draft notes / accountant review doc.
+Label everything **DRAFT** until sign-off. Known open items (suspense **9999**, loan coding **2200**, farm sale/CGT) are on Milestones / BS draft notes / the accountant review doc.
 
 ---
 
@@ -241,10 +284,11 @@ Label everything **DRAFT** until sign-off. Known open items (suspense, loan codi
 | --- | --- |
 | [`ACCOUNTANT_REVIEW_2024.md`](ACCOUNTANT_REVIEW_2024.md) | Locked decisions + figures for review |
 | [`PHASE2_PROGRESS.md`](PHASE2_PROGRESS.md) | Living build log |
+| [`FLOW_DIAGRAM.md`](FLOW_DIAGRAM.md) | Runtime / accounts flow |
 | [`INPUTS_INVENTORY_2024.md`](INPUTS_INVENTORY_2024.md) / [`INPUTS_INVENTORY_2025.md`](INPUTS_INVENTORY_2025.md) | Go/no-go inputs |
 | [`STAGE1_ACCOUNTS_PLAN.md`](STAGE1_ACCOUNTS_PLAN.md) | Architecture |
 | [`../README.md`](../README.md) | Quick command list |
 
 ---
 
-*Last updated: 2026-08-16 — reflects M1–M7 draft pack + Losses_CF for 2024.*
+*Last updated: 2026-08-17 — M1–M7 draft pack, Losses_CF, YE close + 2025 openings roll-forward.*

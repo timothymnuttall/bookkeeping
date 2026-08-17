@@ -65,7 +65,7 @@ DEFAULT_MILESTONES_2024: List[Dict[str, str]] = [
         "name": "Accounts pack",
         "artefact": "P&L / Balance sheet",
         "status": "Done (draft)",
-        "evidence": "Profit_and_Loss + Balance_Sheet tabs from Draft_TB",
+        "evidence": "Profit_and_Loss + Balance_Sheet + Losses_CF; YE close + 2025 openings rolled",
         "blockers": "Suspense/2200/2300 review; sale/CGT; accountant sign-off",
     },
     {
@@ -74,7 +74,7 @@ DEFAULT_MILESTONES_2024: List[Dict[str, str]] = [
         "artefact": "Income tax submission",
         "status": "Later",
         "evidence": "",
-        "blockers": "After M7 draft pack review",
+        "blockers": "After accountant review of draft 2024 pack",
     },
 ]
 

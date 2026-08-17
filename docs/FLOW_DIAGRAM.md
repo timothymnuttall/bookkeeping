@@ -100,7 +100,7 @@ flowchart TB
     end
 
     PDF -->|parse → write_year| TXN[(transactions)]
-    TBxlsx -->|import_opening_balances_2024| OB[(opening_balances)]
+    TBxlsx -->|import_opening_balances_2024| OB[(opening_balances 2024)]
     STOCK -->|--post-stock-journals 2024| YE[YE stock / FA / BS journals]
     TAX -->|import_provisional_2023_tax| PROV[(provisional_inputs)]
     BS -->|import_provisional_2023_bs_leads| PROV
@@ -109,11 +109,16 @@ flowchart TB
     OB --> DraftTB[Draft_TB computed]
     JE --> DraftTB
     DraftTB -->|--export-accounts| ODS[Accounts_YYYY.ods P&L BS Losses_CF]
-    PROV -.->|Losses_CF tab| ODS
-    DraftTB -.->|future roll-forward| OB2025[opening_balances 2025]
+    PROV --> ODS
+    DraftTB -->|--post-closing-journals| Close[ye-close journals]
+    Close --> DraftTB
+    DraftTB -->|--roll-forward-openings| OB2025[(opening_balances 2025)]
 ```
 
-Solid arrows = implemented for **2024**. Dashed = next (2025 openings / Form 11).  
-Closing TB is **not** a SQLite table — computed from openings + journals on export.
+Solid arrows = implemented for **2024** (including YE close + 2025 openings roll-forward).  
+Closing TB is **not** a SQLite table — computed from openings + journals on export.  
+P&L on export ignores `ye-close:` so the farm result remains visible after close.
+
+**Next:** generalize YE stock/FA/BS helpers for **2025**; Form 11 (M8).
 
 See also [`HOW_TO_GENERATE_ACCOUNTS.md`](HOW_TO_GENERATE_ACCOUNTS.md).

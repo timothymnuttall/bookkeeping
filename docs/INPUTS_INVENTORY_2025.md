@@ -42,13 +42,13 @@ Meanings tagged `CAPITAL_PURCHASE` / `fixed cap` in `2025/collateral/classificat
 
 | Needed input | Status |
 | --- | --- |
-| Signed / accountant **2024** final accounts or opening TB at 1 Jan 2025 | **Missing** |
-| Signed / accountant **2023** BS / TB (as provisional base) | **Partial** — lead schedules YE 2023 present; still no full TB (cash/loans/capital missing) and not YE 2024 |
-| Fixed asset register (cost / accum. dep. / 2025 additions & disposals) | **Partial** — YE 2023 FA lead (cost / accum / NBV / land disposal) in BS leads; still need 2024→2025 movements |
+| Signed / accountant **2024** final accounts or opening TB at 1 Jan 2025 | **Draft path Ready** — 2025 openings rolled from 2024 close (`--roll-forward-openings`); still DRAFT pending accountant sign-off |
+| Signed / accountant **2023** BS / TB (as provisional base) | **Partial** — YE 2023 TB used for **2024** openings; lead schedules also in provisional_inputs |
+| Fixed asset register (cost / accum. dep. / 2025 additions & disposals) | **Partial** — YE 2023 FA lead + 2024 provisional dep; need 2025 movements |
 | Closing debtors schedule YE 2025 | **Missing** |
 | Closing creditors / accruals YE 2025 | **Missing** |
-| Loan balances YE 2024 and YE 2025 | **Missing** (only 2022 PDFs) |
-| Tax carry-forwards (CA, losses, averaging) | **Partial** — 2023 tax submission C/F loaded as provisional |
+| Loan balances YE 2024 and YE 2025 | **2024 DRAFT** (€0 business loans); YE 2025 missing |
+| Tax carry-forwards (CA, losses, averaging) | **Partial** — 2023 tax submission C/F loaded as provisional (Losses_CF tab) |
 | Non-bank cash / personally paid business schedule | **Missing** |
 
 ---
@@ -57,9 +57,11 @@ Meanings tagged `CAPITAL_PURCHASE` / `fixed cap` in `2025/collateral/classificat
 
 | Work | Allowed now? |
 | --- | --- |
-| COA / `AccountingPeriod` / journal engine scaffolding | **Yes** (scaffold only) |
+| COA / `AccountingPeriod` / journal engine scaffolding | **Yes** |
 | Post journals from bank txns (draft / AUTO_CLASSIFIED) | **Yes**, with clear “not LOCKED” flag |
-| Balanced opening TB, file-ready P&L/BS | **No** — need 2024 closing / openings (+ FA for BS); **stock open/close artefacts now Ready** |
+| 2024 draft TB / P&L / BS pack | **Yes** (DRAFT) — `Accounts_2024.ods` |
+| 1 Jan 2025 openings from 2024 close | **Yes** (DRAFT) — `--post-closing-journals` + `--roll-forward-openings` |
+| Full 2025 YE pack (stock/FA/BS leads → P&L/BS) | **No** — need YE 2025 figures + generalize `YE_2024_*` helpers |
 | Form 11 | **No** — Stage 2–3 after Stage 1 |
 
-See [`STAGE1_ACCOUNTS_PLAN.md`](STAGE1_ACCOUNTS_PLAN.md) and updated [`accounts_period_prereqs.md`](accounts_period_prereqs.md).
+See [`STAGE1_ACCOUNTS_PLAN.md`](STAGE1_ACCOUNTS_PLAN.md), [`HOW_TO_GENERATE_ACCOUNTS.md`](HOW_TO_GENERATE_ACCOUNTS.md), and [`accounts_period_prereqs.md`](accounts_period_prereqs.md).
