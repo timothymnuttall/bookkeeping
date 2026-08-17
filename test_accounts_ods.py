@@ -67,6 +67,79 @@ class TestAccountsOdsExport(unittest.TestCase):
             first = [_cell_text(c) for c in rows[1].getElementsByType(TableCell)]
             self.assertEqual(first[0], "1000")
 
+    def test_write_includes_draft_tb(self) -> None:
+        lines = [
+            {
+                "account_code": "1000",
+                "account_name": "Bank",
+                "debit_cents": 10000,
+                "credit_cents": 0,
+                "notes": "test",
+            },
+            {
+                "account_code": "3000",
+                "account_name": "Capital",
+                "debit_cents": 0,
+                "credit_cents": 10000,
+                "notes": "test",
+            },
+        ]
+        draft_rows = [
+            {
+                "account_code": "1000",
+                "account_name": "Bank",
+                "opening_debit": 100.0,
+                "opening_credit": 0.0,
+                "period_debit": 0.0,
+                "period_credit": 25.0,
+                "closing_debit": 75.0,
+                "closing_credit": 0.0,
+            },
+            {
+                "account_code": "3000",
+                "account_name": "Capital",
+                "opening_debit": 0.0,
+                "opening_credit": 100.0,
+                "period_debit": 0.0,
+                "period_credit": 0.0,
+                "closing_debit": 0.0,
+                "closing_credit": 100.0,
+            },
+            {
+                "account_code": "5000",
+                "account_name": "Expense",
+                "opening_debit": 0.0,
+                "opening_credit": 0.0,
+                "period_debit": 25.0,
+                "period_credit": 0.0,
+                "closing_debit": 25.0,
+                "closing_credit": 0.0,
+            },
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "Accounts_2024.ods"
+            write_accounts_workbook(
+                year=2024,
+                opening_lines=lines,
+                output_path=path,
+                draft_tb_rows=draft_rows,
+                draft_tb_meta={
+                    "opening_debit": 100.0,
+                    "opening_credit": 100.0,
+                    "period_debit": 25.0,
+                    "period_credit": 25.0,
+                    "closing_debit": 100.0,
+                    "closing_credit": 100.0,
+                    "closing_balanced": True,
+                },
+            )
+            doc = load(str(path))
+            names = [
+                t.getAttribute("name")
+                for t in doc.spreadsheet.getElementsByType(Table)
+            ]
+            self.assertIn("Draft_TB", names)
+
     def test_load_opening_balances_roundtrip(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             db = Path(td) / "t.sqlite3"

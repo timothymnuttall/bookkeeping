@@ -24,6 +24,9 @@ YE stock movement journals (farming + HIT):
 
 YE FA depreciation journals (provisional rates):
   --post-fa-journals
+
+YE BS leads (debtors / creditors / loans):
+  --post-bs-leads-journals
 """
 
 from __future__ import annotations
@@ -45,6 +48,17 @@ try:
         fa_register_rows,
         with_additions,
     )
+    from .accounts.bs_leads_journals import (
+        YE_2024_BS_LEADS,
+        bs_leads_summary_rows,
+    )
+    from .accounts.openings import (
+        ACCRUALS_CODE,
+        DEBTORS_CODE,
+        LOAN_CU_CODE,
+        LOAN_MORTGAGE_CODE,
+        LOAN_TERM_CODE,
+    )
 except (ImportError, ModuleNotFoundError):
     from parser import Parser
     from ods_writer import ODSWriter
@@ -58,6 +72,17 @@ except (ImportError, ModuleNotFoundError):
         YE_2024_FA_BASE,
         fa_register_rows,
         with_additions,
+    )
+    from accounts.bs_leads_journals import (
+        YE_2024_BS_LEADS,
+        bs_leads_summary_rows,
+    )
+    from accounts.openings import (
+        ACCRUALS_CODE,
+        DEBTORS_CODE,
+        LOAN_CU_CODE,
+        LOAN_MORTGAGE_CODE,
+        LOAN_TERM_CODE,
     )
 
 
@@ -153,7 +178,8 @@ def main() -> None:
         action="store_true",
         help=(
             "Write Accounts_<year>.ods from SQLite (Milestones + Opening_TB "
-            "+ Stock_YE) then exit"
+            "+ Stock_YE + FA_register + BS_leads + Draft_TB + "
+            "Profit_and_Loss + Balance_Sheet) then exit"
         ),
     )
     ap.add_argument(
@@ -172,6 +198,14 @@ def main() -> None:
             "(provisional YE 2023 rates; additions already in cash journals)"
         ),
     )
+    ap.add_argument(
+        "--post-bs-leads-journals",
+        action="store_true",
+        help=(
+            "Post DRAFT YE BS leads journals for --year "
+            "(debtors / accruals / business loans)"
+        ),
+    )
     args = ap.parse_args()
 
     if args.regen_from_db and args.ods_from_memory:
@@ -180,6 +214,25 @@ def main() -> None:
     parser = Parser(config_path=args.config, debug=args.debug)
     output_path = parser.get_output_path()
     writer = ODSWriter(output_dir=output_path, debug=args.debug)
+
+    if args.post_bs_leads_journals:
+        if args.year != 2024:
+            raise SystemExit(
+                "--post-bs-leads-journals currently supports --year 2024 only."
+            )
+        db_path = _require_db_path(parser)
+        store = SQLiteWriter(db_path, debug=args.debug)
+        try:
+            stats = store.post_ye_bs_leads_journals(args.year)
+            print(
+                f"📋 YE BS leads journals for {args.year}: posted={stats['posted']} "
+                f"debtors_close={stats['debtors_close']:,.2f} "
+                f"accruals_close={stats['accruals_close']:,.2f} "
+                f"loans_cleared={stats['loans_cleared']} (DRAFT; review_required)"
+            )
+        finally:
+            store.close()
+        return
 
     if args.post_fa_journals:
         if args.year != 2024:
@@ -251,6 +304,7 @@ def main() -> None:
             out_file = out_dir / f"Accounts_{args.year}.ods"
             stock_rows = None
             fa_rows = None
+            bs_rows = None
             if args.year == 2024:
                 stock_rows = stock_movement_summary(YE_2024_STOCK)
                 adds = store.capital_purchase_additions_by_ledger(args.year)
@@ -263,20 +317,80 @@ def main() -> None:
                         land_additions=adds.get("1520", 0.0),
                     )
                 )
+
+                def _liab(code: str) -> float:
+                    return abs(store.opening_balance_euros(args.year, code))
+
+                bs_rows = bs_leads_summary_rows(
+                    debtors_open=max(
+                        0.0, store.opening_balance_euros(args.year, DEBTORS_CODE)
+                    ),
+                    accruals_open=_liab(ACCRUALS_CODE),
+                    term_loan_open=_liab(LOAN_TERM_CODE),
+                    mortgage_open=_liab(LOAN_MORTGAGE_CODE),
+                    cu_loan_open=_liab(LOAN_CU_CODE),
+                    figures=YE_2024_BS_LEADS,
+                )
+            draft_tb = store.build_draft_trial_balance(args.year)
+            draft_tb_rows = draft_tb.to_rows()
+            draft_tb_meta = {
+                "opening_debit": round(draft_tb.total_opening_debits() / 100.0, 2),
+                "opening_credit": round(draft_tb.total_opening_credits() / 100.0, 2),
+                "period_debit": round(draft_tb.total_period_debits() / 100.0, 2),
+                "period_credit": round(draft_tb.total_period_credits() / 100.0, 2),
+                "closing_debit": round(draft_tb.total_closing_debits() / 100.0, 2),
+                "closing_credit": round(draft_tb.total_closing_credits() / 100.0, 2),
+                "closing_balanced": draft_tb.closing_balanced(),
+            }
+            fs = store.build_draft_financial_statements(args.year)
+            losses_cf_rows = store.build_losses_cf_note_rows(args.year)
             write_accounts_workbook(
                 year=args.year,
                 opening_lines=lines,
                 output_path=out_file,
                 stock_rows=stock_rows,
                 fa_rows=fa_rows,
+                bs_rows=bs_rows,
+                draft_tb_rows=draft_tb_rows,
+                draft_tb_meta=draft_tb_meta,
+                pnl_rows=fs.profit_and_loss.to_rows(),
+                balance_sheet_rows=fs.balance_sheet.to_rows(),
+                losses_cf_rows=losses_cf_rows,
             )
             debits = sum(int(r["debit_cents"] or 0) for r in lines)
             credits = sum(int(r["credit_cents"] or 0) for r in lines)
             bal = "balanced" if debits == credits else "OUT OF BALANCE"
+            tb_bal = (
+                "balanced" if draft_tb.closing_balanced() else "OUT OF BALANCE"
+            )
+            bs_bal = (
+                "balanced"
+                if fs.balance_sheet.balanced
+                else "OUT OF BALANCE"
+            )
+            loss_total = next(
+                (
+                    r.get("amount")
+                    for r in losses_cf_rows
+                    if r.get("section") == "total" and r.get("amount") != ""
+                ),
+                None,
+            )
+            loss_bit = (
+                f"; indicative losses={loss_total:,.2f}"
+                if isinstance(loss_total, (int, float))
+                else ""
+            )
             print(
                 f"📒 Accounts pack → {out_file} "
                 f"(Opening_TB lines={len(lines)} "
-                f"DR={debits/100:.2f} CR={credits/100:.2f} {bal})"
+                f"DR={debits/100:.2f} CR={credits/100:.2f} {bal}; "
+                f"Draft_TB lines={len(draft_tb.lines)} "
+                f"close DR={draft_tb_meta['closing_debit']:,.2f} "
+                f"CR={draft_tb_meta['closing_credit']:,.2f} {tb_bal}; "
+                f"farm P&L={fs.profit_and_loss.farm_net_euros:,.2f}; "
+                f"BS net assets={fs.balance_sheet.net_assets_euros:,.2f} "
+                f"financed-by {bs_bal}{loss_bit})"
             )
         finally:
             store.close()

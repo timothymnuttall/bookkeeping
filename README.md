@@ -10,6 +10,9 @@ scaffolding exists. **First accounts year to build: 2024** (open from YE 2023
 leads + stock); completing 2024 supplies openings for 2025. See
 [`docs/INPUTS_INVENTORY_2024.md`](docs/INPUTS_INVENTORY_2024.md).
 
+**Runbook:** [`docs/HOW_TO_GENERATE_ACCOUNTS.md`](docs/HOW_TO_GENERATE_ACCOUNTS.md)
+— step-by-step CLI to produce cash ODS + `Accounts_YYYY.ods` for accountant review.
+
 ---
 
 ## Layout
@@ -65,7 +68,7 @@ python3 bookkeeping/main.py \
   --config 2024/collateral/bookkeepingColumns.yaml \
   --year 2024 --unlock-year
 
-# Export accounts pack from SQLite (Milestones + Opening_TB + Stock_YE)
+# Export accounts pack from SQLite (Milestones + Opening_TB + … + P&L + BS)
 python3 bookkeeping/main.py \
   --config 2024/collateral/bookkeepingColumns.yaml \
   --year 2024 --export-accounts
@@ -79,6 +82,11 @@ python3 bookkeeping/main.py \
 python3 bookkeeping/main.py \
   --config 2024/collateral/bookkeepingColumns.yaml \
   --year 2024 --post-fa-journals
+
+# Post DRAFT YE BS leads (debtors / accruals / loans)
+python3 bookkeeping/main.py \
+  --config 2024/collateral/bookkeepingColumns.yaml \
+  --year 2024 --post-bs-leads-journals
 ```
 
 Optional: `--debug`, `--review-report`, `--locked-only` (with `--post-journals`),

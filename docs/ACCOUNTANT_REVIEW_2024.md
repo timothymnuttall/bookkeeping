@@ -29,7 +29,11 @@ Cash bookkeeping (bank PDFs → classified transactions → ODS) is in place for
 | Closing farming stock 31 Dec 2024 | **€99,707** (schedule sheet 2024 lower-of) |
 | Closing HIT stock 31 Dec 2024 | **€22,841.20** (sum of training fees: Foley + Monfort + Murphy) |
 | 2024 FA depreciation | **Provisional YE 2023 charges** — equip €208, motor €563, buildings €0 (flagged review) |
-| Do not invent | Missing YE figures; private-use %; FA disposals without evidence |
+| YE 2024 debtors | **€17,700** — Ryan Neary Motors (jeep purchase failed; net of €1,000 refund) |
+| YE 2024 creditors / accruals | **€0** — nothing outstanding; stud fees for coverings only due on live foal (2024: own stallion + Nurma bought in foal — no fee). Contingent policy: do not accrue until condition met. |
+| YE 2024 business loans | **€0** — agri term loan, old mortgages/CU cleared on farm/land sale via solicitor completion (not on BoI as full payoff). New home mortgage with spouse = **personal**, not on sole trader BS. |
+| Property completion surplus | **€47,348.09** IN 03 Apr 2024 Boland Solicitors — net leftover after sale, loan payoff, 50% new farm; coded **CAPITAL_INTRODUCED / 3000** (review; full sale/CGT journals later). |
+| Do not invent | Missing YE figures; private-use %; FA disposals without evidence; CGT on farm sale (later) |
 
 ---
 
@@ -73,7 +77,7 @@ Cash bookkeeping (bank PDFs → classified transactions → ODS) is in place for
 | Bank PDFs + Sprint 1 classification rules | In `2024/collateral/` |
 | SQLite transactions for 2024 | Generated via `bookkeeping/main.py` |
 | Outgoings / incomings ODS | Generating correctly |
-| **Accounts pack ODS** | `2024/output/Accounts_2024.ods` — **Milestones**, **Opening_TB**, **Stock_YE**, **FA_register** |
+| **Accounts pack ODS** | `2024/output/Accounts_2024.ods` — Milestones, Opening_TB, Stock_YE, FA_register, BS_leads, Draft_TB, Profit_and_Loss, Balance_Sheet, **Losses_CF** |
 | Review CSV | `2024/output/review_items_2024.csv` |
 | Classification lock (`LOCKED`) | Still to complete for accounts posting preference |
 
@@ -81,7 +85,9 @@ Cash bookkeeping (bank PDFs → classified transactions → ODS) is in place for
 
 **Closing stock / HIT (2026-08-15):** farming close **€99,707**; HIT close **€22,841.20**. YE stock journals DRAFT (−€39,020 / −€2,158.80).
 
-**FA (2026-08-15):** additions from CAPITAL_PURCHASE (equip €33,925.80, motor €6,118.99). Provisional dep @ YE 2023 rates: equip **€208**, motor **€563**, buildings **€0** (DRAFT, flagged for review). No disposals booked.
+**FA (2026-08-15):** additions from CAPITAL_PURCHASE; provisional dep @ YE 2023 rates. No disposals booked.
+
+**BS leads (2026-08-16):** debtors **€17,700** (Neary); accruals/creditors **€0**; business loans **€0** (cleared on completion). Completion surplus **€47,348.09** → capital. Full farm sale / land disposal / CGT journals **later**. Note: generic **2200** loan-repayment cash coding still to tidy.
 
 ---
 
@@ -90,9 +96,10 @@ Cash bookkeeping (bank PDFs → classified transactions → ODS) is in place for
 - Year-end 2024 debtors, creditors/accruals, loan balances (or explicit waivers)
 - ~~YE stock movement journals~~ — posted DRAFT 2026-08-15 (farming + HIT)
 - ~~Fixed asset additions/disposals / depreciation for 2024~~ — register + provisional dep DRAFT 2026-08-15 (confirm rates; disposals still none)
+- ~~YE BS leads~~ — debtors/accruals/loans DRAFT 2026-08-16; **farm sale / land / CGT journals still outstanding**
 - Formal capital introduced / drawings schedule beyond bank classifications
 - Non-bank / personally paid business transactions (if any)
-- Draft P&L / BS / closing TB pack for sign-off
+- ~~Draft P&L / BS / closing TB pack~~ — Draft_TB + Profit_and_Loss + Balance_Sheet on `Accounts_2024.ods` (2026-08-16); **not** for sign-off until suspense/loan/sale review
 - Tax bridge / Form 11 (later stage)
 
 ---
@@ -106,8 +113,9 @@ Cash bookkeeping (bank PDFs → classified transactions → ODS) is in place for
 | BS lead schedules (supporting) | `2024/collateral/Balance Sheet Lead Schedules.xlsx` (and/or 2025 copy) |
 | 2023 tax submission (C/F notes) | `2024/collateral/Income Tax Submission 2023.xlsx.ods` |
 | 2022 signed accounts (heading template only) | `2022/output/Accounts to Bank Year Ended 31 December 2022.xlsx` |
-| Accounts pack (milestones + Opening TB) | `2024/output/Accounts_2024.ods` (`--export-accounts`) |
+| Accounts pack (milestones + Opening TB + Draft_TB + P&L + BS + Losses_CF) | `2024/output/Accounts_2024.ods` (`--export-accounts`) |
 | Living progress log | `bookkeeping/docs/PHASE2_PROGRESS.md` |
+| **CLI runbook (generate pack)** | `bookkeeping/docs/HOW_TO_GENERATE_ACCOUNTS.md` |
 | 2024 inputs checklist | `bookkeeping/docs/INPUTS_INVENTORY_2024.md` |
 | Prerequisites / decisions | `bookkeeping/docs/accounts_period_prereqs.md` |
 

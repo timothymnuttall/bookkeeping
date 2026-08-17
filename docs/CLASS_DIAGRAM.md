@@ -35,6 +35,9 @@ For runtime paths see [`FLOW_DIAGRAM.md`](FLOW_DIAGRAM.md). For tables see [`DB_
 | `accounts/stock_schedule.py` | *(functions)* | Read lower-of-cost/NRV totals from stock ODS |
 | `accounts/stock_journals.py` | `YeStockFigures` | YE open/close stock movement journals |
 | `accounts/fa_journals.py` | `Ye2024FaFigures` | FA register + provisional dep journals |
+| `accounts/bs_leads_journals.py` | `Ye2024BsLeads` | YE debtors / accruals / loan clears |
+| `accounts/trial_balance.py` | `TrialBalance` / `TrialBalanceLine` | Draft TB from openings + journals |
+| `accounts/financial_statements.py` | `ProfitAndLoss` / `BalanceSheet` | Draft P&L + BS from Draft_TB |
 | `accounts/accounts_ods.py` | *(functions)* | Export `Accounts_{year}.ods` |
 | `mapping_manager.py` | `PostingRule` | **Legacy** ODS column posting rule |
 | | `MappingManager` | **Legacy** map CSV helper (not on main path) |
@@ -390,6 +393,9 @@ flowchart LR
         accounts_ods[accounts_ods.py]
         stock_journals[stock_journals.py]
         fa_journals[fa_journals.py]
+        bs_leads_journals[bs_leads_journals.py]
+        trial_balance[trial_balance.py]
+        financial_statements[financial_statements.py]
     end
 
     main --> Parser
@@ -407,6 +413,9 @@ flowchart LR
     accounts_ods --> SQLiteWriter
     stock_journals --> JournalEntry
     fa_journals --> JournalEntry
+    bs_leads_journals --> JournalEntry
+    trial_balance --> OpeningBalanceLine
+    financial_statements --> trial_balance
     JournalPoster --> BookkeepingToLedgerMapper
     JournalPoster --> JournalEntry
     JournalEntry --> JournalLine

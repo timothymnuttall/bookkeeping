@@ -938,6 +938,346 @@ class SQLiteWriter:
             "buildings_dep": buildings_dep,
         }
 
+    def opening_balance_euros(self, year: int, account_code: str) -> float:
+        """Net opening balance in euros (debit positive) for one account."""
+        rows = self.load_opening_balances(year)
+        for r in rows:
+            if r["account_code"] == account_code:
+                return cents_to_euros(
+                    int(r["debit_cents"] or 0) - int(r["credit_cents"] or 0)
+                )
+        return 0.0
+
+    def post_ye_bs_leads_journals(self, year: int) -> dict:
+        """Replace YE BS leads journals (debtors / accruals / business loans)."""
+        try:
+            from .accounts.bs_leads_journals import (
+                BS_LEDGER_EXTRAS,
+                YE_2024_BS_LEADS,
+                YE_BS_SOURCE_PREFIX,
+                build_ye_bs_lead_entries,
+            )
+            from .accounts.openings import (
+                ACCRUALS_CODE,
+                DEBTORS_CODE,
+                LOAN_CU_CODE,
+                LOAN_MORTGAGE_CODE,
+                LOAN_TERM_CODE,
+            )
+            from .accounts.period import default_period_for_year
+        except (ImportError, ModuleNotFoundError):
+            from accounts.bs_leads_journals import (
+                BS_LEDGER_EXTRAS,
+                YE_2024_BS_LEADS,
+                YE_BS_SOURCE_PREFIX,
+                build_ye_bs_lead_entries,
+            )
+            from accounts.openings import (
+                ACCRUALS_CODE,
+                DEBTORS_CODE,
+                LOAN_CU_CODE,
+                LOAN_MORTGAGE_CODE,
+                LOAN_TERM_CODE,
+            )
+            from accounts.period import default_period_for_year
+
+        for code, name, atype, bal in BS_LEDGER_EXTRAS:
+            self.ensure_ledger_account(code, name, atype, bal)
+
+        # Liability openings stored as credit → opening_balance_euros is negative
+        def _liab_open(code: str) -> float:
+            return abs(self.opening_balance_euros(year, code))
+
+        debtors_open = max(0.0, self.opening_balance_euros(year, DEBTORS_CODE))
+        entries = build_ye_bs_lead_entries(
+            year,
+            debtors_open=debtors_open,
+            accruals_open=_liab_open(ACCRUALS_CODE),
+            term_loan_open=_liab_open(LOAN_TERM_CODE),
+            mortgage_open=_liab_open(LOAN_MORTGAGE_CODE),
+            cu_loan_open=_liab_open(LOAN_CU_CODE),
+            figures=YE_2024_BS_LEADS,
+            period=default_period_for_year(year),
+        )
+
+        period_id = self.ensure_accounting_period(year)
+        cur = self.conn.cursor()
+        try:
+            cur.execute("BEGIN;")
+            cur.execute(
+                """
+                DELETE FROM journal_lines WHERE journal_entry_id IN (
+                    SELECT id FROM journal_entries
+                    WHERE period_id = ?
+                      AND source_transaction_uuid LIKE ?
+                )
+                """,
+                (period_id, f"{YE_BS_SOURCE_PREFIX}%"),
+            )
+            cur.execute(
+                """
+                DELETE FROM journal_entries
+                WHERE period_id = ?
+                  AND source_transaction_uuid LIKE ?
+                """,
+                (period_id, f"{YE_BS_SOURCE_PREFIX}%"),
+            )
+            now = _utcnow()
+            for entry in entries:
+                cur.execute(
+                    """
+                    INSERT INTO journal_entries (
+                        entry_uuid, period_id, entry_date, narration,
+                        source_transaction_uuid, status, review_required,
+                        created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        entry.entry_uuid,
+                        period_id,
+                        entry.entry_date,
+                        entry.narration,
+                        entry.source_transaction_uuid,
+                        entry.status,
+                        1 if entry.review_required else 0,
+                        now,
+                        now,
+                    ),
+                )
+                entry_id = int(cur.lastrowid)
+                for i, line in enumerate(entry.lines, start=1):
+                    cur.execute(
+                        """
+                        INSERT INTO journal_lines (
+                            journal_entry_id, line_no, account_code,
+                            debit_cents, credit_cents, memo
+                        ) VALUES (?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            entry_id,
+                            i,
+                            line.account_code,
+                            line.debit_cents,
+                            line.credit_cents,
+                            line.memo,
+                        ),
+                    )
+            self.conn.commit()
+        except Exception:
+            self.conn.rollback()
+            raise
+
+        return {
+            "period_id": period_id,
+            "posted": len(entries),
+            "debtors_close": YE_2024_BS_LEADS.debtors_close,
+            "accruals_close": YE_2024_BS_LEADS.accruals_close,
+            "loans_cleared": True,
+        }
+
+    def load_period_journal_movements(self, year: int) -> List[dict]:
+        """Sum journal_lines for the period by account_code."""
+        try:
+            from .accounts.period import default_period_for_year
+        except (ImportError, ModuleNotFoundError):
+            from accounts.period import default_period_for_year
+
+        period = default_period_for_year(year)
+        prow = self.conn.execute(
+            "SELECT id FROM accounting_periods WHERE label = ?",
+            (period.label,),
+        ).fetchone()
+        if not prow:
+            return []
+        rows = self.conn.execute(
+            """
+            SELECT
+                jl.account_code AS account_code,
+                COALESCE(la.account_name, '') AS account_name,
+                SUM(jl.debit_cents) AS debit_cents,
+                SUM(jl.credit_cents) AS credit_cents
+            FROM journal_lines jl
+            JOIN journal_entries je ON je.id = jl.journal_entry_id
+            LEFT JOIN ledger_accounts la ON la.account_code = jl.account_code
+            WHERE je.period_id = ?
+            GROUP BY jl.account_code
+            ORDER BY jl.account_code
+            """,
+            (int(prow["id"]),),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def build_draft_trial_balance(self, year: int):
+        """Openings + all period journals → draft TrialBalance."""
+        try:
+            from .accounts.trial_balance import build_trial_balance_from_maps
+        except (ImportError, ModuleNotFoundError):
+            from accounts.trial_balance import build_trial_balance_from_maps
+
+        openings = self.load_opening_balances(year)
+        movements = self.load_period_journal_movements(year)
+        return build_trial_balance_from_maps(
+            year, openings=openings, movements=movements
+        )
+
+    def load_ledger_account_types(self) -> Dict[str, str]:
+        """Map account_code → account_type from ledger_accounts."""
+        rows = self.conn.execute(
+            """
+            SELECT account_code, account_type
+            FROM ledger_accounts
+            WHERE account_code IS NOT NULL AND account_code != ''
+            """
+        ).fetchall()
+        return {
+            str(r["account_code"]): str(r["account_type"] or "").upper()
+            for r in rows
+        }
+
+    def build_draft_financial_statements(self, year: int):
+        """Draft P&L + BS from Draft_TB + ledger account types."""
+        try:
+            from .accounts.financial_statements import build_financial_statements
+        except (ImportError, ModuleNotFoundError):
+            from accounts.financial_statements import build_financial_statements
+
+        tb = self.build_draft_trial_balance(year)
+        types = self.load_ledger_account_types()
+        return build_financial_statements(tb, account_types=types)
+
+    def load_provisional_amount(
+        self, year: int, input_kind: str, reference: Optional[str] = None
+    ) -> Optional[dict]:
+        """
+        Return one provisional_inputs row, or None.
+
+        Prefers ``reference`` match across all periods (tax C/F into ``year`` may
+        sit on an older period_id from when the import first ran). Falls back to
+        the accounting period for ``year``.
+        """
+        try:
+            from .accounts.period import default_period_for_year
+        except (ImportError, ModuleNotFoundError):
+            from accounts.period import default_period_for_year
+
+        exists = self.conn.execute(
+            """
+            SELECT 1 FROM sqlite_master
+            WHERE type='table' AND name='provisional_inputs'
+            """
+        ).fetchone()
+        if not exists:
+            return None
+
+        row = None
+        if reference:
+            row = self.conn.execute(
+                """
+                SELECT amount_cents, reference, notes, source_document
+                FROM provisional_inputs
+                WHERE input_kind = ? AND reference = ?
+                ORDER BY id DESC LIMIT 1
+                """,
+                (input_kind, reference),
+            ).fetchone()
+
+        if row is None:
+            period = default_period_for_year(year)
+            prow = self.conn.execute(
+                "SELECT id FROM accounting_periods WHERE label = ?",
+                (period.label,),
+            ).fetchone()
+            if prow:
+                if reference:
+                    row = self.conn.execute(
+                        """
+                        SELECT amount_cents, reference, notes, source_document
+                        FROM provisional_inputs
+                        WHERE period_id = ? AND input_kind = ? AND reference = ?
+                        ORDER BY id DESC LIMIT 1
+                        """,
+                        (int(prow["id"]), input_kind, reference),
+                    ).fetchone()
+                else:
+                    row = self.conn.execute(
+                        """
+                        SELECT amount_cents, reference, notes, source_document
+                        FROM provisional_inputs
+                        WHERE period_id = ? AND input_kind = ?
+                        ORDER BY id DESC LIMIT 1
+                        """,
+                        (int(prow["id"]), input_kind),
+                    ).fetchone()
+
+        if row is None and reference is None:
+            # Last resort: any row of this kind (newest)
+            row = self.conn.execute(
+                """
+                SELECT amount_cents, reference, notes, source_document
+                FROM provisional_inputs
+                WHERE input_kind = ?
+                ORDER BY id DESC LIMIT 1
+                """,
+                (input_kind,),
+            ).fetchone()
+
+        if not row or row["amount_cents"] is None:
+            return None
+        cents = int(row["amount_cents"])
+        return {
+            "amount_cents": cents,
+            "amount_euros": round(cents / 100.0, 2),
+            "reference": row["reference"] or "",
+            "notes": row["notes"] or "",
+            "source_document": row["source_document"] or "",
+        }
+
+    def build_losses_cf_note_rows(self, year: int) -> List[dict]:
+        """Working Losses_CF tab rows: tax C/F + draft farm P&L."""
+        try:
+            from .accounts.financial_statements import (
+                EMPLOYMENT_CODE,
+                build_losses_cf_note,
+            )
+        except (ImportError, ModuleNotFoundError):
+            from accounts.financial_statements import (
+                EMPLOYMENT_CODE,
+                build_losses_cf_note,
+            )
+
+        fs = self.build_draft_financial_statements(year)
+        tax = self.load_provisional_amount(
+            year, "TAX_LOSS_CF", reference=f"farming_losses_cf_to_{year}"
+        )
+        if tax is None:
+            tax = self.load_provisional_amount(year, "TAX_LOSS_CF")
+        ca = self.load_provisional_amount(
+            year, "CA_CF", reference=f"capital_allowances_cf_to_{year}"
+        )
+        if ca is None:
+            ca = self.load_provisional_amount(year, "CA_CF")
+        tb = self.build_draft_trial_balance(year)
+        emp_euros = None
+        for ln in tb.lines:
+            if ln.account_code == EMPLOYMENT_CODE:
+                # credit balance → positive income
+                emp_euros = round(
+                    (ln.closing_credit_cents - ln.closing_debit_cents) / 100.0, 2
+                )
+                break
+        src = ""
+        if tax:
+            bits = [tax.get("source_document") or "", tax.get("notes") or ""]
+            src = " — ".join(b for b in bits if b)
+        return build_losses_cf_note(
+            year,
+            farm_net_euros=fs.profit_and_loss.farm_net_euros,
+            tax_loss_cf_euros=tax["amount_euros"] if tax else None,
+            ca_cf_euros=ca["amount_euros"] if ca else None,
+            employment_euros=emp_euros,
+            tax_loss_source=src,
+        )
+
     def count_journals(self, year: int) -> int:
         period = self.conn.execute(
             "SELECT id FROM accounting_periods WHERE tax_year = ?",

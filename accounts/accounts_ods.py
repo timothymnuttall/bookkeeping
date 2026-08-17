@@ -48,25 +48,25 @@ DEFAULT_MILESTONES_2024: List[Dict[str, str]] = [
         "id": "M5",
         "name": "Other BS leads",
         "artefact": "Debtors / creditors / loans at YE",
-        "status": "Missing",
-        "evidence": "",
-        "blockers": "Need YE 2024 figures or waiver",
+        "status": "Done (draft)",
+        "evidence": "Debtors €17,700 Neary; creditors €0; business loans €0 (completion)",
+        "blockers": "Full farm sale/CGT journals later; 2200 loan-repayment coding review",
     },
     {
         "id": "M6",
         "name": "Draft trial balance",
         "artefact": "Period TB from openings + journals",
-        "status": "Not started",
-        "evidence": "",
-        "blockers": "Needs M3–M5",
+        "status": "Done (draft)",
+        "evidence": "Draft_TB tab: openings + all journal movements",
+        "blockers": "Review 2200 loan-repayment coding; sale/CGT journals later",
     },
     {
         "id": "M7",
         "name": "Accounts pack",
         "artefact": "P&L / Balance sheet",
-        "status": "Not started",
-        "evidence": "",
-        "blockers": "After M6",
+        "status": "Done (draft)",
+        "evidence": "Profit_and_Loss + Balance_Sheet tabs from Draft_TB",
+        "blockers": "Suspense/2200/2300 review; sale/CGT; accountant sign-off",
     },
     {
         "id": "M8",
@@ -74,7 +74,7 @@ DEFAULT_MILESTONES_2024: List[Dict[str, str]] = [
         "artefact": "Income tax submission",
         "status": "Later",
         "evidence": "",
-        "blockers": "After M7",
+        "blockers": "After M7 draft pack review",
     },
 ]
 
@@ -119,10 +119,17 @@ def write_accounts_workbook(
     milestones: Optional[Sequence[Dict[str, str]]] = None,
     stock_rows: Optional[Sequence[Dict[str, Any]]] = None,
     fa_rows: Optional[Sequence[Dict[str, Any]]] = None,
+    bs_rows: Optional[Sequence[Dict[str, Any]]] = None,
+    draft_tb_rows: Optional[Sequence[Dict[str, Any]]] = None,
+    draft_tb_meta: Optional[Dict[str, Any]] = None,
+    pnl_rows: Optional[Sequence[Dict[str, Any]]] = None,
+    balance_sheet_rows: Optional[Sequence[Dict[str, Any]]] = None,
+    losses_cf_rows: Optional[Sequence[Dict[str, Any]]] = None,
 ) -> Path:
     """
     Write ``Accounts_{year}.ods`` with Milestones + Opening_TB
-    (+ optional Stock_YE / FA_register).
+    (+ optional Stock_YE / FA_register / BS_leads / Draft_TB /
+    Profit_and_Loss / Balance_Sheet / Losses_CF).
     """
     output_path = Path(output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -280,6 +287,125 @@ def write_accounts_workbook(
                 )
             )
         doc.spreadsheet.addElement(fa)
+
+    if bs_rows:
+        bs = Table(name="BS_leads")
+        bs.addElement(
+            _make_row(
+                ["Line", "Account", "Opening €", "Closing €", "Note"],
+                text_cols={0, 1, 2, 3, 4},
+            )
+        )
+        for r in bs_rows:
+            bs.addElement(
+                _make_row(
+                    [
+                        r.get("label", ""),
+                        r.get("account_code", ""),
+                        float(r.get("open") or 0),
+                        float(r.get("close") or 0),
+                        r.get("note", ""),
+                    ],
+                    text_cols={0, 1, 4},
+                )
+            )
+        doc.spreadsheet.addElement(bs)
+
+    if draft_tb_rows is not None:
+        dtb = Table(name="Draft_TB")
+        dtb.addElement(
+            _make_row(
+                [
+                    "Account code",
+                    "Account name",
+                    "Opening DR €",
+                    "Opening CR €",
+                    "Period DR €",
+                    "Period CR €",
+                    "Closing DR €",
+                    "Closing CR €",
+                ],
+                text_cols={0, 1, 2, 3, 4, 5, 6, 7},
+            )
+        )
+        for r in draft_tb_rows:
+            dtb.addElement(
+                _make_row(
+                    [
+                        r.get("account_code", ""),
+                        r.get("account_name", ""),
+                        float(r.get("opening_debit") or 0),
+                        float(r.get("opening_credit") or 0),
+                        float(r.get("period_debit") or 0),
+                        float(r.get("period_credit") or 0),
+                        float(r.get("closing_debit") or 0),
+                        float(r.get("closing_credit") or 0),
+                    ],
+                    text_cols={0, 1},
+                )
+            )
+        meta = draft_tb_meta or {}
+        dtb.addElement(_make_row(["", "", "", "", "", "", "", ""], text_cols=set(range(8))))
+        dtb.addElement(
+            _make_row(
+                [
+                    "",
+                    "TOTAL",
+                    float(meta.get("opening_debit") or 0),
+                    float(meta.get("opening_credit") or 0),
+                    float(meta.get("period_debit") or 0),
+                    float(meta.get("period_credit") or 0),
+                    float(meta.get("closing_debit") or 0),
+                    float(meta.get("closing_credit") or 0),
+                ],
+                text_cols={0, 1},
+            )
+        )
+        bal_note = "Balanced" if meta.get("closing_balanced") else "OUT OF BALANCE"
+        dtb.addElement(
+            _make_row(
+                ["", bal_note, "", "", "", "", "", ""],
+                text_cols=set(range(8)),
+            )
+        )
+        doc.spreadsheet.addElement(dtb)
+
+    def _add_statement_table(name: str, stmt_rows: Sequence[Dict[str, Any]]) -> None:
+        t = Table(name=name)
+        t.addElement(
+            _make_row(
+                ["Section", "Label", "Amount €", "Account", "Note"],
+                text_cols={0, 1, 2, 3, 4},
+            )
+        )
+        for r in stmt_rows:
+            amt = r.get("amount", "")
+            if r.get("is_header") and amt == "":
+                amt_cell: Any = ""
+            elif amt == "" or amt is None:
+                amt_cell = ""
+            else:
+                amt_cell = float(amt)
+            t.addElement(
+                _make_row(
+                    [
+                        r.get("section", ""),
+                        r.get("label", ""),
+                        amt_cell,
+                        r.get("account_code", ""),
+                        r.get("note", ""),
+                    ],
+                    text_cols={0, 1, 3, 4},
+                )
+            )
+        doc.spreadsheet.addElement(t)
+
+    if pnl_rows is not None:
+        _add_statement_table("Profit_and_Loss", pnl_rows)
+    if balance_sheet_rows is not None:
+        _add_statement_table("Balance_Sheet", balance_sheet_rows)
+    if losses_cf_rows is not None:
+        _add_statement_table("Losses_CF", losses_cf_rows)
 
     doc.save(str(output_path))
     return output_path

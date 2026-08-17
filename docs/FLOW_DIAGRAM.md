@@ -91,22 +91,29 @@ sequenceDiagram
 
 ```mermaid
 flowchart TB
-    subgraph collateral [2025/collateral]
+    subgraph collateral [Year collateral]
         PDF[Bank PDFs]
         STOCK[Closing Stock Schedule]
         TAX[Income Tax Submission 2023]
         BS[Balance Sheet Lead Schedules 2023]
-        PACK[2024 signed accounts — soon]
+        TBxlsx[YE 2023 Trial Balance]
     end
 
     PDF -->|parse → write_year| TXN[(transactions)]
-    STOCK -.->|Ready artefact; not auto-posted yet| YE[YE stock journals]
+    TBxlsx -->|import_opening_balances_2024| OB[(opening_balances)]
+    STOCK -->|--post-stock-journals 2024| YE[YE stock / FA / BS journals]
     TAX -->|import_provisional_2023_tax| PROV[(provisional_inputs)]
     BS -->|import_provisional_2023_bs_leads| PROV
-    PACK -->|future| OB[(opening_balances)]
     TXN -->|--post-journals| JE[(journal_entries)]
-    OB -.->|needed for balanced TB| TB[Trial balance / P&L / BS]
-    JE -.-> TB
+    YE --> JE
+    OB --> DraftTB[Draft_TB computed]
+    JE --> DraftTB
+    DraftTB -->|--export-accounts| ODS[Accounts_YYYY.ods P&L BS Losses_CF]
+    PROV -.->|Losses_CF tab| ODS
+    DraftTB -.->|future roll-forward| OB2025[opening_balances 2025]
 ```
 
-Solid arrows = implemented. Dashed = planned / waiting on inputs.
+Solid arrows = implemented for **2024**. Dashed = next (2025 openings / Form 11).  
+Closing TB is **not** a SQLite table — computed from openings + journals on export.
+
+See also [`HOW_TO_GENERATE_ACCOUNTS.md`](HOW_TO_GENERATE_ACCOUNTS.md).

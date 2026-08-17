@@ -355,6 +355,47 @@ Training / activity notes on the schedule are **narrative only** — ignore for 
 
 ---
 
+### 2026-08-17 — Docs: runbook + YE TB persistence note
+
+[`HOW_TO_GENERATE_ACCOUNTS.md`](HOW_TO_GENERATE_ACCOUNTS.md): full CLI runbook for cash + accounts pack.  
+Clarifies: closing TB is **computed** (not a SQLite table); 2025 openings not loaded yet.
+
+### 2026-08-16 — Losses_CF working note tab
+
+`Accounts_2024.ods` tab **Losses_CF**: prior tax farming losses C/F + draft current-year farm P&L → indicative total (positive loss €). Also lists CA C/F and employment for context. Not a Form 11.
+
+### 2026-08-16 — M7 Draft P&L / Balance Sheet
+
+`Accounts_2024.ods` gains **Profit_and_Loss** and **Balance_Sheet** tabs from Draft_TB.  
+Farm P&L excludes employment **4300** (shown under Financed By, like YE 2022 Salary).  
+`--export-accounts` refreshes both; Milestones M7 marked done (draft).  
+Known draft notes: suspense 9999, debit balances on 2000/2200/2300, investments 1400 credit.
+
+```bash
+cd /home/tim/development/accounts
+python3 -m bookkeeping.main --config ./2024/collateral/bookkeepingColumns.yaml \
+  --year 2024 --export-accounts
+```
+
+### 2026-08-16 — M6 Draft trial balance
+
+`Accounts_2024.ods` gains **Draft_TB**: opening DR/CR + period journal movements → closing DR/CR per account.  
+Built by `SQLiteWriter.build_draft_trial_balance` / `accounts/trial_balance.py`.  
+`--export-accounts` writes the tab; Milestones M6 marked done (draft).
+
+```bash
+cd /home/tim/development/accounts
+python3 -m bookkeeping.main --config ./2024/collateral/bookkeepingColumns.yaml \
+  --year 2024 --export-accounts
+```
+
+### 2026-08-16 — M5 BS leads (debtors / accruals / loans)
+
+Agreed YE 2024 closes: debtors **€17,700** (Neary); creditors/accruals **€0**; business loans **€0** (solicitor completion).  
+`--post-bs-leads-journals` posts DRAFT `ye-bs:…` entries; `Accounts_2024.ods` gains **BS_leads** tab.
+
+Also: Neary €1,000 (+ €500) reclass to debtors; Boland €47,348.09 → property completion surplus / capital 3000.
+
 ### 2026-08-15 — M4 FA register + provisional depreciation
 
 - Additions from bank `CAPITAL_PURCHASE` (already in cash journals): equipment **€33,925.80**, motor **€6,118.99**.

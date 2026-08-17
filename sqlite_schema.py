@@ -71,6 +71,7 @@ LEDGER_ACCOUNT_SEEDS = [
     ("6300", "Repairs and maintenance", "EXPENSE", "DEBIT"),
     ("6600", "Bank interest and charges", "EXPENSE", "DEBIT"),
     ("6700", "Insurance", "EXPENSE", "DEBIT"),
+    ("6800", "Bad debts / debtor write-offs", "EXPENSE", "DEBIT"),
     ("9999", "Suspense / review", "ASSET", "DEBIT"),
 ]
 
