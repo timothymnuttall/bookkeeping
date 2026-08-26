@@ -17,7 +17,7 @@ DEFAULT_MILESTONES_2024: List[Dict[str, str]] = [
         "name": "Bank book (cash)",
         "artefact": "bookkeeping_incomings/outgoings ODS + transactions table",
         "status": "Done (draft journals)",
-        "evidence": "SQLite transactions; cash ODS via main.py / --regen-from-db",
+        "evidence": "SQLite transactions; cash ODS; Journals tab (2024 pack only)",
         "blockers": "Optional: lock year; tidy review-flagged journals",
     },
     {
@@ -57,7 +57,7 @@ DEFAULT_MILESTONES_2024: List[Dict[str, str]] = [
         "name": "Draft trial balance",
         "artefact": "Period TB from openings + journals",
         "status": "Done (draft)",
-        "evidence": "Draft_TB tab: openings + all journal movements",
+        "evidence": "Draft_TB tab: openings + journal movements",
         "blockers": "Review 2200 loan-repayment coding; sale/CGT journals later",
     },
     {
@@ -120,6 +120,7 @@ def write_accounts_workbook(
     stock_rows: Optional[Sequence[Dict[str, Any]]] = None,
     fa_rows: Optional[Sequence[Dict[str, Any]]] = None,
     bs_rows: Optional[Sequence[Dict[str, Any]]] = None,
+    journal_rows: Optional[Sequence[Dict[str, Any]]] = None,
     draft_tb_rows: Optional[Sequence[Dict[str, Any]]] = None,
     draft_tb_meta: Optional[Dict[str, Any]] = None,
     pnl_rows: Optional[Sequence[Dict[str, Any]]] = None,
@@ -128,7 +129,7 @@ def write_accounts_workbook(
 ) -> Path:
     """
     Write ``Accounts_{year}.ods`` with Milestones + Opening_TB
-    (+ optional Stock_YE / FA_register / BS_leads / Draft_TB /
+    (+ optional Stock_YE / FA_register / BS_leads / Journals / Draft_TB /
     Profit_and_Loss / Balance_Sheet / Losses_CF).
     """
     output_path = Path(output_path)
@@ -310,6 +311,49 @@ def write_accounts_workbook(
                 )
             )
         doc.spreadsheet.addElement(bs)
+
+    if journal_rows is not None:
+        jtab = Table(name="Journals")
+        jtab.addElement(
+            _make_row(
+                [
+                    "Date",
+                    "Kind",
+                    "Source",
+                    "Narration",
+                    "Status",
+                    "Review",
+                    "Line",
+                    "Account",
+                    "Account name",
+                    "Debit €",
+                    "Credit €",
+                    "Memo",
+                ],
+                text_cols={0, 1, 2, 3, 4, 5, 6, 7, 8, 11},
+            )
+        )
+        for r in journal_rows:
+            jtab.addElement(
+                _make_row(
+                    [
+                        r.get("entry_date", ""),
+                        r.get("kind", ""),
+                        r.get("source_uuid", ""),
+                        r.get("narration", ""),
+                        r.get("status", ""),
+                        r.get("review_required", ""),
+                        int(r.get("line_no") or 0),
+                        r.get("account_code", ""),
+                        r.get("account_name", ""),
+                        float(r.get("debit") or 0),
+                        float(r.get("credit") or 0),
+                        r.get("memo", ""),
+                    ],
+                    text_cols={0, 1, 2, 3, 4, 5, 7, 8, 11},
+                )
+            )
+        doc.spreadsheet.addElement(jtab)
 
     if draft_tb_rows is not None:
         dtb = Table(name="Draft_TB")

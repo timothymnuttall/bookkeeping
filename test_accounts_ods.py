@@ -140,6 +140,74 @@ class TestAccountsOdsExport(unittest.TestCase):
             ]
             self.assertIn("Draft_TB", names)
 
+    def test_write_includes_journals(self) -> None:
+        lines = [
+            {
+                "account_code": "1000",
+                "account_name": "Bank",
+                "debit_cents": 10000,
+                "credit_cents": 0,
+                "notes": "test",
+            },
+            {
+                "account_code": "3000",
+                "account_name": "Capital",
+                "debit_cents": 0,
+                "credit_cents": 10000,
+                "notes": "test",
+            },
+        ]
+        journal_rows = [
+            {
+                "entry_date": "29 Feb 2024",
+                "kind": "cash",
+                "source_uuid": "abc-123",
+                "narration": "Pershing IN",
+                "status": "DRAFT",
+                "review_required": "Y",
+                "line_no": 1,
+                "account_code": "1000",
+                "account_name": "Bank",
+                "debit": 122271.74,
+                "credit": 0.0,
+                "memo": "",
+            },
+            {
+                "entry_date": "29 Feb 2024",
+                "kind": "cash",
+                "source_uuid": "abc-123",
+                "narration": "Pershing IN",
+                "status": "DRAFT",
+                "review_required": "Y",
+                "line_no": 2,
+                "account_code": "1400",
+                "account_name": "Investments",
+                "debit": 0.0,
+                "credit": 122271.74,
+                "memo": "",
+            },
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "Accounts_2024.ods"
+            write_accounts_workbook(
+                year=2024,
+                opening_lines=lines,
+                output_path=path,
+                journal_rows=journal_rows,
+            )
+            doc = load(str(path))
+            names = [
+                t.getAttribute("name")
+                for t in doc.spreadsheet.getElementsByType(Table)
+            ]
+            self.assertEqual(names, ["Milestones", "Opening_TB", "Journals"])
+            jtab = next(
+                t
+                for t in doc.spreadsheet.getElementsByType(Table)
+                if t.getAttribute("name") == "Journals"
+            )
+            self.assertGreaterEqual(len(jtab.getElementsByType(TableRow)), 3)
+
     def test_load_opening_balances_roundtrip(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             db = Path(td) / "t.sqlite3"

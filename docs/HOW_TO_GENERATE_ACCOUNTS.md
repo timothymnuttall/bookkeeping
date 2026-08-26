@@ -23,7 +23,7 @@ Config path is always the year folder’s YAML, e.g. `./2024/collateral/bookkeep
 | **Cash** | `YYYY/output/bookkeeping_incomings_*.ods`, `bookkeeping_outgoings_*.ods` | Bank book for review |
 | **Review list** | `YYYY/output/review_items_YYYY.csv` | Rows needing classification attention |
 | **Journals** | SQLite `journal_entries` / `journal_lines` | Double-entry behind the accounts |
-| **Accounts pack** | `YYYY/output/Accounts_YYYY.ods` | Milestones, Opening_TB, Stock_YE, FA_register, BS_leads, Draft_TB, Profit_and_Loss, Balance_Sheet, Losses_CF |
+| **Accounts pack** | `YYYY/output/Accounts_YYYY.ods` | Milestones, Opening_TB, Stock_YE, FA_register, BS_leads, Draft_TB, Profit_and_Loss, Balance_Sheet, Losses_CF (**Journals** tab: 2024 only) |
 | **Next-year openings** | `opening_balances` for year+1 | After `--post-closing-journals` + `--roll-forward-openings` |
 
 Milestones **M1–M7** are the accounts-pack path. **M8 Form 11** is later.
@@ -51,8 +51,8 @@ SQLite transactions (+ rule sync)
 Cash incomings/outgoings ODS
         ↓  --post-journals
 Cash journals
-        ↓  --post-stock / --post-fa / --post-bs-leads
-YE adjustment journals (sources ye-stock / ye-fa / ye-bs)
+        ↓  --post-stock / --post-fa / --post-bs-leads / --post-share-cgt
+YE adjustment journals (sources ye-stock / ye-fa / ye-bs / ye-cgt)
         ↓  --export-accounts
 Accounts_YYYY.ods  (Draft_TB → P&L → BS → Losses_CF)
         ↓  --post-closing-journals
@@ -134,6 +134,7 @@ Figures are currently **hardcoded for 2024** (`YE_2024_STOCK`, `YE_2024_FA_BASE`
 $PY -m bookkeeping.main --config "$CFG" --year 2024 --post-stock-journals
 $PY -m bookkeeping.main --config "$CFG" --year 2024 --post-fa-journals
 $PY -m bookkeeping.main --config "$CFG" --year 2024 --post-bs-leads-journals
+$PY -m bookkeeping.main --config "$CFG" --year 2024 --post-share-cgt-journals
 ```
 
 All of these post **DRAFT** journals with sources like `ye-stock:…`, `ye-fa:…`, `ye-bs:…`.
@@ -153,6 +154,7 @@ $PY -m bookkeeping.main --config "$CFG" --year 2024 --export-accounts
 | Stock_YE | Farming + HIT open/close/movement |
 | FA_register | Cost / accum / provisional dep |
 | BS_leads | Debtors / accruals / loans YE |
+| Journals | Double-entry lines (cash + YE) — **2024 pack only** (accountant bridge); omitted from 2025+ |
 | Draft_TB | Opening + period → closing by account (post-close if closing journals posted) |
 | Profit_and_Loss | Farm trading P&L (excl. employment 4300; ignores `ye-close:`) |
 | Balance_Sheet | Assets / liabilities / capital bridge |
@@ -259,6 +261,7 @@ Then mirror A2–A4 / A5 with `--year 2025` and `CFG=./2025/collateral/…`.
 | `--post-stock-journals` | YE stock movements (**2024 only** today) |
 | `--post-fa-journals` | YE depreciation (**2024 only** today) |
 | `--post-bs-leads-journals` | YE debtors/accruals/loans (**2024 only** today) |
+| `--post-share-cgt-journals` | Pershing share sale reclass + CGT (**2024 only**; Mercer base) |
 | `--post-closing-journals` | Clear P&L + drawings into capital (`ye-close:`) |
 | `--roll-forward-openings` | Closing BS of `--year` → openings for `--to-year` |
 | `--to-year` | Target year for roll-forward (default `--year + 1`) |

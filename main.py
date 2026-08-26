@@ -28,6 +28,9 @@ YE FA depreciation journals (provisional rates):
 YE BS leads (debtors / creditors / loans):
   --post-bs-leads-journals
 
+Share / Pershing CGT (Mercer base cost + bank proceeds):
+  --post-share-cgt-journals
+
 YE closing (P&L + drawings → capital) and roll-forward openings:
   --post-closing-journals
   --roll-forward-openings [--to-year YYYY]
@@ -211,6 +214,14 @@ def main() -> None:
         ),
     )
     ap.add_argument(
+        "--post-share-cgt-journals",
+        action="store_true",
+        help=(
+            "Post DRAFT share/Pershing CGT journals for --year "
+            "(reclass 1400→3000 proceeds; raise 2300 CGT vs drawings)"
+        ),
+    )
+    ap.add_argument(
         "--post-closing-journals",
         action="store_true",
         help=(
@@ -256,6 +267,29 @@ def main() -> None:
             )
         except ValueError as exc:
             raise SystemExit(f"--roll-forward-openings failed: {exc}") from exc
+        finally:
+            store.close()
+        return
+
+    if args.post_share_cgt_journals:
+        if args.year != 2024:
+            raise SystemExit(
+                "--post-share-cgt-journals currently supports --year 2024 only "
+                "(locked Mercer/Pershing figures in accounts.share_cgt_journals)."
+            )
+        db_path = _require_db_path(parser)
+        store = SQLiteWriter(db_path, debug=args.debug)
+        try:
+            stats = store.post_share_cgt_journals(args.year)
+            print(
+                f"📈 Share CGT journals for {args.year}: posted={stats['posted']} "
+                f"proceeds={stats['proceeds']:,.2f} "
+                f"base_cost={stats['base_cost']:,.2f} "
+                f"gain={stats['gain']:,.2f} "
+                f"cgt={stats['cgt']:,.2f} "
+                f"surcharge={stats['surcharge']:,.2f} "
+                f"total={stats['total_payable']:,.2f} (DRAFT; review_required)"
+            )
         finally:
             store.close()
         return
@@ -406,6 +440,12 @@ def main() -> None:
                 "closing_credit": round(draft_tb.total_closing_credits() / 100.0, 2),
                 "closing_balanced": draft_tb.closing_balanced(),
             }
+            # Journals tab: keep for 2024 accountant review only (not needed from 2025+)
+            journal_rows = (
+                store.load_journal_export_rows(args.year)
+                if args.year == 2024
+                else None
+            )
             fs = store.build_draft_financial_statements(args.year)
             losses_cf_rows = store.build_losses_cf_note_rows(args.year)
             write_accounts_workbook(
@@ -415,6 +455,7 @@ def main() -> None:
                 stock_rows=stock_rows,
                 fa_rows=fa_rows,
                 bs_rows=bs_rows,
+                journal_rows=journal_rows,
                 draft_tb_rows=draft_tb_rows,
                 draft_tb_meta=draft_tb_meta,
                 pnl_rows=fs.profit_and_loss.to_rows(),
@@ -445,10 +486,16 @@ def main() -> None:
                 if isinstance(loss_total, (int, float))
                 else ""
             )
+            j_bit = (
+                f"Journals lines={len(journal_rows)}; "
+                if journal_rows is not None
+                else ""
+            )
             print(
                 f"📒 Accounts pack → {out_file} "
                 f"(Opening_TB lines={len(lines)} "
                 f"DR={debits/100:.2f} CR={credits/100:.2f} {bal}; "
+                f"{j_bit}"
                 f"Draft_TB lines={len(draft_tb.lines)} "
                 f"close DR={draft_tb_meta['closing_debit']:,.2f} "
                 f"CR={draft_tb_meta['closing_credit']:,.2f} {tb_bal}; "

@@ -34,6 +34,7 @@ Cash bookkeeping (bank PDFs → classified transactions → ODS) is in place for
 | YE 2024 creditors / accruals | **€0** — nothing outstanding; stud fees for coverings only due on live foal (2024: own stallion + Nurma bought in foal — no fee). Contingent policy: do not accrue until condition met. |
 | YE 2024 business loans | **€0** — agri term loan, old mortgages/CU cleared on farm/land sale via solicitor completion (not on BoI as full payoff). New home mortgage with spouse = **personal**, not on sole trader BS. |
 | Property completion surplus | **€47,348.09** IN 03 Apr 2024 Boland Solicitors — net leftover after sale, loan payoff, 50% new farm; coded **CAPITAL_INTRODUCED / 3000** (review; full sale/CGT journals later). |
+| Share / Pershing CGT (Xilinx SPS) | **DRAFT pack for accountant:** `2024/output/cgt/SHARE_CGT_2024_accountant_note.html` + `SHARE_CGT_2024_accountant.ods`. Evidence in `2024/collateral/cgt/`. Gain €110,549.18; CGT €36,481.23; 10% late-filing surcharge €3,648.12; paid €33,479.32. Farm/land CGT still separate. |
 | Do not invent | Missing YE figures; private-use %; FA disposals without evidence; CGT on farm sale (later) |
 
 ---

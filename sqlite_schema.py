@@ -53,6 +53,7 @@ LEDGER_ACCOUNT_SEEDS = [
     ("2210", "BOI term loan (land)", "LIABILITY", "CREDIT"),
     ("2220", "BOI mortgage (house)", "LIABILITY", "CREDIT"),
     ("2230", "Credit Union loan", "LIABILITY", "CREDIT"),
+    ("2300", "Tax / CGT payable", "LIABILITY", "CREDIT"),
     ("3000", "Owner capital", "CAPITAL", "CREDIT"),
     ("3200", "Drawings", "CAPITAL", "DEBIT"),
     ("4000", "Horse sales", "INCOME", "CREDIT"),

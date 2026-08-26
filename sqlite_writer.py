@@ -1075,6 +1075,120 @@ class SQLiteWriter:
             "loans_cleared": True,
         }
 
+    def post_share_cgt_journals(self, year: int) -> dict:
+        """
+        Replace DRAFT share / Pershing CGT journals for ``year``.
+
+        Sources ``ye-cgt:{year}:…``. Reclass proceeds off 1400 → capital;
+        raise CGT payable vs drawings. Does not touch cash journals.
+        """
+        try:
+            from .accounts.period import default_period_for_year
+            from .accounts.share_cgt_journals import (
+                CGT_PAYABLE_CODE,
+                CGT_PAYABLE_NAME,
+                SHARE_CGT_2024,
+                YE_CGT_SOURCE_PREFIX,
+                build_share_cgt_entries,
+            )
+        except (ImportError, ModuleNotFoundError):
+            from accounts.period import default_period_for_year
+            from accounts.share_cgt_journals import (
+                CGT_PAYABLE_CODE,
+                CGT_PAYABLE_NAME,
+                SHARE_CGT_2024,
+                YE_CGT_SOURCE_PREFIX,
+                build_share_cgt_entries,
+            )
+
+        self.ensure_ledger_account(
+            CGT_PAYABLE_CODE,
+            CGT_PAYABLE_NAME,
+            "LIABILITY",
+            "CREDIT",
+        )
+        period_id = self.ensure_accounting_period(year)
+        period = default_period_for_year(year)
+        fig = SHARE_CGT_2024
+        entries = build_share_cgt_entries(year, fig, period=period)
+
+        cur = self.conn.cursor()
+        try:
+            cur.execute("BEGIN;")
+            cur.execute(
+                """
+                DELETE FROM journal_lines WHERE journal_entry_id IN (
+                    SELECT id FROM journal_entries
+                    WHERE period_id = ?
+                      AND source_transaction_uuid LIKE ?
+                )
+                """,
+                (period_id, f"{YE_CGT_SOURCE_PREFIX}%"),
+            )
+            cur.execute(
+                """
+                DELETE FROM journal_entries
+                WHERE period_id = ?
+                  AND source_transaction_uuid LIKE ?
+                """,
+                (period_id, f"{YE_CGT_SOURCE_PREFIX}%"),
+            )
+            now = _utcnow()
+            for entry in entries:
+                cur.execute(
+                    """
+                    INSERT INTO journal_entries (
+                        entry_uuid, period_id, entry_date, narration,
+                        source_transaction_uuid, status, review_required,
+                        created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        entry.entry_uuid,
+                        period_id,
+                        entry.entry_date,
+                        entry.narration,
+                        entry.source_transaction_uuid,
+                        entry.status,
+                        1 if entry.review_required else 0,
+                        now,
+                        now,
+                    ),
+                )
+                entry_id = int(cur.lastrowid)
+                for i, line in enumerate(entry.lines, start=1):
+                    cur.execute(
+                        """
+                        INSERT INTO journal_lines (
+                            journal_entry_id, line_no, account_code,
+                            debit_cents, credit_cents, memo
+                        ) VALUES (?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            entry_id,
+                            i,
+                            line.account_code,
+                            line.debit_cents,
+                            line.credit_cents,
+                            line.memo,
+                        ),
+                    )
+            self.conn.commit()
+        except Exception:
+            self.conn.rollback()
+            raise
+
+        return {
+            "period_id": period_id,
+            "posted": len(entries),
+            "proceeds": fig.proceeds_euros,
+            "base_cost": fig.base_cost_euros,
+            "gain": fig.chargeable_gain_euros,
+            "cgt": fig.cgt_euros,
+            "surcharge": fig.late_filing_surcharge_euros,
+            "total_payable": fig.total_payable_euros,
+        }
+
     def load_period_journal_movements(
         self, year: int, *, exclude_source_prefixes: Optional[Sequence[str]] = None
     ) -> List[dict]:
@@ -1494,6 +1608,71 @@ class SQLiteWriter:
             (period["id"],),
         ).fetchone()
         return int(row["n"]) if row else 0
+
+    def load_journal_export_rows(self, year: int) -> List[dict]:
+        """
+        Flatten journal entries + lines for ODS export (cash book → TB bridge).
+
+        One row per journal line; entry fields repeated. Amounts in euros.
+        """
+        try:
+            from .accounts.period import default_period_for_year
+        except (ImportError, ModuleNotFoundError):
+            from accounts.period import default_period_for_year
+
+        period = default_period_for_year(year)
+        prow = self.conn.execute(
+            "SELECT id FROM accounting_periods WHERE label = ?",
+            (period.label,),
+        ).fetchone()
+        if not prow:
+            return []
+        rows = self.conn.execute(
+            """
+            SELECT
+                je.entry_date AS entry_date,
+                je.source_transaction_uuid AS source_uuid,
+                je.narration AS narration,
+                je.status AS status,
+                je.review_required AS review_required,
+                jl.line_no AS line_no,
+                jl.account_code AS account_code,
+                COALESCE(la.account_name, '') AS account_name,
+                jl.debit_cents AS debit_cents,
+                jl.credit_cents AS credit_cents,
+                COALESCE(jl.memo, '') AS memo
+            FROM journal_entries je
+            JOIN journal_lines jl ON jl.journal_entry_id = je.id
+            LEFT JOIN ledger_accounts la ON la.account_code = jl.account_code
+            WHERE je.period_id = ?
+            ORDER BY je.entry_date, je.id, jl.line_no
+            """,
+            (int(prow["id"]),),
+        ).fetchall()
+        out: List[dict] = []
+        for r in rows:
+            src = (r["source_uuid"] or "").strip()
+            if src.startswith("ye-"):
+                kind = src.split(":", 1)[0]  # ye-stock / ye-fa / ye-bs / ye-cgt / ye-close
+            else:
+                kind = "cash"
+            out.append(
+                {
+                    "entry_date": r["entry_date"] or "",
+                    "kind": kind,
+                    "source_uuid": src,
+                    "narration": r["narration"] or "",
+                    "status": r["status"] or "",
+                    "review_required": "Y" if r["review_required"] else "",
+                    "line_no": int(r["line_no"] or 0),
+                    "account_code": r["account_code"] or "",
+                    "account_name": r["account_name"] or "",
+                    "debit": cents_to_euros(int(r["debit_cents"] or 0)),
+                    "credit": cents_to_euros(int(r["credit_cents"] or 0)),
+                    "memo": r["memo"] or "",
+                }
+            )
+        return out
 
     def lock_year(self, year: int) -> dict:
         """
